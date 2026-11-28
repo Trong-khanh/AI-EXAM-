@@ -1,0 +1,300 @@
+// Schema theo docs/PLAN.md mục 5. Đổi schema phải có duyệt và migration mới.
+
+generator client {
+  provider   = "prisma-client"
+  output     = "../src/generated/prisma"
+  engineType = "client"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum DocumentKind {
+  exam
+  answer_key
+  other
+}
+
+enum DocumentStatus {
+  uploaded
+  extracting
+  parsing
+  ready
+  failed
+}
+
+enum JobStatus {
+  queued
+  running
+  done
+  failed
+}
+
+enum PageMethod {
+  pdf_text
+  ocr
+  docx
+}
+
+enum QuestionType {
+  mcq
+  true_false_group
+  short_answer
+}
+
+enum QuestionOrigin {
+  upload
+  scrape
+  manual
+}
+
+enum ReviewStatus {
+  pending
+  approved
+  rejected
+}
+
+enum AnswerSource {
+  official
+  scraped
+  ai
+  user
+}
+
+enum AttemptMode {
+  practice
+  mock_exam
+}
+
+model User {
+  id           String    @id @default(uuid()) @db.Uuid
+  email        String    @unique
+  passwordHash String?   @map("password_hash")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  documents  Document[]
+  attempts   Attempt[]
+  aiReports  AiReport[]
+
+  @@map("users")
+}
+
+model Subject {
+  id     Int    @id @default(autoincrement()) @db.SmallInt
+  code   String @unique
+  nameVi String @map("name_vi")
+
+  topics    Topic[]
+  questions Question[]
+  attempts  Attempt[]
+
+  @@map("subjects")
+}
+
+model Topic {
+  id        Int    @id @default(autoincrement())
+  subjectId Int    @map("subject_id") @db.SmallInt
+  code      String
+  nameVi    String @map("name_vi")
+  parentId  Int?   @map("parent_id")
+
+  subject   Subject  @relation(fields: [subjectId], references: [id])
+  parent    Topic?   @relation("TopicTree", fields: [parentId], references: [id])
+  children  Topic[]  @relation("TopicTree")
+  questions Question[]
+  answers   AttemptAnswer[]
+
+  @@unique([subjectId, code])
+  @@map("topics")
+}
+
+model Document {
+  id           String         @id @default(uuid()) @db.Uuid
+  userId       String         @map("user_id") @db.Uuid
+  originalName String         @map("original_name")
+  mimeType     String         @map("mime_type")
+  sizeBytes    BigInt         @map("size_bytes")
+  storageKey   String         @unique @map("storage_key")
+  sha256       String         @db.Char(64)
+  kind         DocumentKind
+  status       DocumentStatus @default(uploaded)
+  error        String?
+  createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user      User           @relation(fields: [userId], references: [id])
+  pages     DocumentPage[]
+  questions Question[]
+
+  @@unique([userId, sha256])
+  @@map("documents")
+}
+
+model Job {
+  id        BigInt    @id @default(autoincrement()) @db.BigInt
+  type      String
+  payload   Json
+  status    JobStatus @default(queued)
+  attempts  Int       @default(0)
+  runAfter  DateTime  @default(now()) @map("run_after") @db.Timestamptz(6)
+  lockedAt  DateTime? @map("locked_at") @db.Timestamptz(6)
+  lastError String?   @map("last_error")
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([status, runAfter])
+  @@map("jobs")
+}
+
+model DocumentPage {
+  id         BigInt     @id @default(autoincrement()) @db.BigInt
+  documentId String     @map("document_id") @db.Uuid
+  pageNo     Int        @map("page_no")
+  method     PageMethod
+  rawText    String     @map("raw_text")
+  confidence Float?
+
+  document Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@unique([documentId, pageNo])
+  @@map("document_pages")
+}
+
+model Question {
+  id           String         @id @default(uuid()) @db.Uuid
+  subjectId    Int            @map("subject_id") @db.SmallInt
+  topicId      Int?           @map("topic_id")
+  examYear     Int?           @map("exam_year")
+  questionType QuestionType   @map("question_type")
+  stem         String
+  options      Json?
+  difficulty   Int?           @db.SmallInt
+  origin       QuestionOrigin
+  documentId   String?        @map("document_id") @db.Uuid
+  sourceId     Int?           @map("source_id")
+  sourceUrl    String?        @map("source_url")
+  sourcePage   Int?           @map("source_page")
+  licenseNote  String?        @map("license_note")
+  reviewStatus ReviewStatus   @map("review_status")
+  createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  subject    Subject         @relation(fields: [subjectId], references: [id])
+  topic      Topic?          @relation(fields: [topicId], references: [id])
+  document   Document?       @relation(fields: [documentId], references: [id])
+  source     ScrapeSource?   @relation(fields: [sourceId], references: [id])
+  answerKeys AnswerKey[]
+  explanations AiExplanation[]
+  attemptAnswers AttemptAnswer[]
+
+  @@index([subjectId, topicId])
+  @@map("questions")
+}
+
+model AnswerKey {
+  id            BigInt       @id @default(autoincrement()) @db.BigInt
+  questionId    String       @map("question_id") @db.Uuid
+  correctOption String?      @map("correct_option")
+  correctValue  Json?        @map("correct_value")
+  source        AnswerSource
+  verified      Boolean      @default(false)
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  question Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@map("answer_keys")
+}
+
+model AiExplanation {
+  id           BigInt   @id @default(autoincrement()) @db.BigInt
+  questionId   String   @map("question_id") @db.Uuid
+  model        String
+  promptVersion String  @map("prompt_version")
+  bodyMd       String   @map("body_md")
+  inputTokens  Int?     @map("input_tokens")
+  outputTokens Int?     @map("output_tokens")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  question Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@unique([questionId, model, promptVersion])
+  @@map("ai_explanations")
+}
+
+model Attempt {
+  id          String      @id @default(uuid()) @db.Uuid
+  userId      String      @map("user_id") @db.Uuid
+  mode        AttemptMode
+  subjectId   Int?        @map("subject_id") @db.SmallInt
+  startedAt   DateTime    @default(now()) @map("started_at") @db.Timestamptz(6)
+  submittedAt DateTime?   @map("submitted_at") @db.Timestamptz(6)
+  score       Decimal?    @db.Decimal(5, 2)
+
+  user    User            @relation(fields: [userId], references: [id])
+  subject Subject?        @relation(fields: [subjectId], references: [id])
+  answers AttemptAnswer[]
+
+  @@map("attempts")
+}
+
+model AttemptAnswer {
+  id          BigInt   @id @default(autoincrement()) @db.BigInt
+  attemptId   String   @map("attempt_id") @db.Uuid
+  questionId  String   @map("question_id") @db.Uuid
+  topicId     Int?     @map("topic_id")
+  userAnswer  Json?    @map("user_answer")
+  isCorrect   Boolean? @map("is_correct")
+  timeSpentS  Int?     @map("time_spent_s")
+  answeredAt  DateTime @default(now()) @map("answered_at") @db.Timestamptz(6)
+
+  attempt  Attempt  @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  question Question @relation(fields: [questionId], references: [id])
+  topic    Topic?   @relation(fields: [topicId], references: [id])
+
+  @@unique([attemptId, questionId])
+  @@index([topicId, isCorrect])
+  @@map("attempt_answers")
+}
+
+model AiReport {
+  id                 String   @id @default(uuid()) @db.Uuid
+  userId             String   @map("user_id") @db.Uuid
+  periodStart        DateTime @map("period_start") @db.Date
+  periodEnd          DateTime @map("period_end") @db.Date
+  weakTopics         Json     @map("weak_topics")
+  recommendationsMd  String   @map("recommendations_md")
+  model              String
+  promptVersion      String   @map("prompt_version")
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@map("ai_reports")
+}
+
+model ScrapeSource {
+  id              Int       @id @default(autoincrement())
+  name            String
+  baseUrl         String    @unique @map("base_url")
+  robotsCheckedAt DateTime? @map("robots_checked_at") @db.Timestamptz(6)
+  robotsAllowed   Boolean?  @map("robots_allowed")
+  tosNote         String?   @map("tos_note")
+  enabled         Boolean   @default(false)
+
+  questions Question[]
+  runs      ScrapeRun[]
+
+  @@map("scrape_sources")
+}
+
+model ScrapeRun {
+  id            BigInt    @id @default(autoincrement()) @db.BigInt
+  sourceId      Int       @map("source_id")
+  startedAt     DateTime  @map("started_at") @db.Timestamptz(6)
+  finishedAt    DateTime? @map("finished_at") @db.Timestamptz(6)
+  itemsFound    Int       @default(0) @map("items_found")
+  itemsImported Int       @default(0) @map("items_imported")
+  error         String?
+
+  source ScrapeSource @relation(fields: [sourceId], references: [id])
+
+  @@map("scrape_runs")
+}
