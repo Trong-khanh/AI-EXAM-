@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getSessionUserId } from "@/server/auth/current-user";
 import { listDocuments } from "@/server/documents/list-documents";
@@ -44,7 +45,14 @@ export async function DocumentList() {
         <tbody>
           {docs.map((doc) => (
             <tr key={doc.id} className="border-b align-top">
-              <td className="py-2 pr-3 break-all">{doc.originalName}</td>
+              <td className="py-2 pr-3 break-all">
+                <Link
+                  href={`/documents/${doc.id}/review`}
+                  className="underline"
+                >
+                  {doc.originalName}
+                </Link>
+              </td>
               <td>{KIND_LABEL[doc.kind] ?? doc.kind}</td>
               <td>{(doc.sizeBytes / 1024 / 1024).toFixed(2)} MB</td>
               <td>
