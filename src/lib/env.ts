@@ -5,6 +5,9 @@ const envSchema = z.object({
   // Ký cookie phiên; tối thiểu 32 ký tự để không đoán được bằng brute force.
   SESSION_SECRET: z.string().min(32),
   STORAGE_DIR: z.string().min(1).default("storage"),
+  // Chỉ worker cần khóa này; app web vẫn chạy khi chưa đặt.
+  DEEPSEEK_API_KEY: z.string().min(1).optional(),
+  DEEPSEEK_MODEL: z.string().min(1).default("deepseek-flash"),
 });
 
 export type Env = z.infer<typeof envSchema>;
