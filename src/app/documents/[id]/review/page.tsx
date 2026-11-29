@@ -4,6 +4,7 @@ import { notFound, redirect } from "next/navigation";
 import { z } from "zod";
 import { getSessionUserId } from "@/server/auth/current-user";
 import { loadReviewPage } from "@/server/review/load-review-page";
+import { StartPracticeButton } from "@/app/practice/StartPracticeButton";
 import { ReviewList } from "./ReviewList";
 
 const STATUS_LABEL: Record<string, string> = {
@@ -58,6 +59,14 @@ async function ReviewContent({ params }: { params: Promise<{ id: string }> }) {
         </p>
         {document.error && (
           <p className="text-sm text-red-600">{document.error}</p>
+        )}
+        {questions.some((q) => q.reviewStatus === "approved") && (
+          <div className="mt-2 self-start">
+            <StartPracticeButton
+              documentId={document.id}
+              label="Luyện đề này"
+            />
+          </div>
         )}
       </header>
 
