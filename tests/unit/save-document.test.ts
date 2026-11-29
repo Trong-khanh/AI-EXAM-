@@ -1,6 +1,12 @@
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_UPLOAD_BYTES } from "@/server/documents/file-types";
 import { createLocalStorage } from "@/server/storage/local-storage";
+
+const prismaMock = vi.hoisted(() => ({
+  document: { findUnique: vi.fn() },
+  $transaction: vi.fn(),
+}));
+vi.mock("@/lib/db", () => ({ prisma: prismaMock }));
 
 // Module này import Prisma client (cần DATABASE_URL lúc import). Các nhánh test ở đây
 // dừng trước khi chạm DB nên chỉ cần một URL giả đúng định dạng.
@@ -60,6 +66,63 @@ describe("saveDocument: kiểm tra trước khi ghi", () => {
       ),
     ).rejects.toBeInstanceOf(UploadError);
     expect(storage.put).not.toHaveBeenCalled();
+  });
+});
+
+describe("saveDocument: file trùng", () => {
+  const PDF = Buffer.from("%PDF-1.7\nnội dung đề");
+  const duplicateKey = {
+    where: {
+      userId_sha256: { userId: USER_ID, sha256: expect.any(String) },
+    },
+  };
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+  });
+
+  it("báo 409 kèm id tài liệu cũ khi cùng sha256 đã có, không ghi storage hay DB", async () => {
+    prismaMock.document.findUnique.mockResolvedValueOnce({ id: "doc-cu" });
+    const storage = fakeStorage();
+    await expect(
+      saveDocument(
+        { userId: USER_ID, filename: "de.pdf", data: PDF, kind: "exam" },
+        { storage },
+      ),
+    ).rejects.toMatchObject({ status: 409, documentId: "doc-cu" });
+    expect(prismaMock.document.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining(duplicateKey),
+    );
+    expect(storage.put).not.toHaveBeenCalled();
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("hai lần upload đua nhau: lần ghi DB bị P2002 thì trả 409 với id bản đã lưu", async () => {
+    prismaMock.document.findUnique
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: "doc-dua" });
+    prismaMock.$transaction.mockRejectedValueOnce(
+      Object.assign(new Error("Unique constraint failed"), { code: "P2002" }),
+    );
+    const storage = fakeStorage();
+    await expect(
+      saveDocument(
+        { userId: USER_ID, filename: "de.pdf", data: PDF, kind: "exam" },
+        { storage },
+      ),
+    ).rejects.toMatchObject({ status: 409, documentId: "doc-dua" });
+    expect(storage.put).toHaveBeenCalledTimes(1);
+  });
+
+  it("lỗi DB khác P2002 được ném lại, không bị đổi thành 409", async () => {
+    prismaMock.document.findUnique.mockResolvedValueOnce(null);
+    prismaMock.$transaction.mockRejectedValueOnce(new Error("db down"));
+    const promise = saveDocument(
+      { userId: USER_ID, filename: "de.pdf", data: PDF, kind: "exam" },
+      { storage: fakeStorage() },
+    );
+    await expect(promise).rejects.toThrow("db down");
+    await expect(promise).rejects.not.toBeInstanceOf(UploadError);
   });
 });
 
