@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { alert, button, input, label } from "@/components/ui";
 
 export function LoginForm() {
   const router = useRouter();
@@ -39,36 +40,37 @@ export function LoginForm() {
   }
 
   return (
-    <form onSubmit={onSubmit} className="flex w-full max-w-sm flex-col gap-4">
-      <label className="flex flex-col gap-1 text-sm">
+    <form onSubmit={onSubmit} className="flex w-full flex-col gap-4">
+      <label className={label}>
         Email
         <input
           name="email"
           type="email"
           required
           autoComplete="email"
-          className="rounded border px-3 py-2"
+          inputMode="email"
+          className={input}
         />
       </label>
-      <label className="flex flex-col gap-1 text-sm">
+      <label className={label}>
         Mật khẩu
         <input
           name="password"
           type="password"
           required
           autoComplete="current-password"
-          className="rounded border px-3 py-2"
+          className={input}
         />
       </label>
       {message && (
-        <p role="alert" className="text-sm text-red-600">
+        <p role="alert" className={alert.danger}>
           {message}
         </p>
       )}
       <button
         type="submit"
         disabled={status === "loading"}
-        className="rounded bg-black px-4 py-2 text-white disabled:opacity-50"
+        className={`${button.primary} w-full`}
       >
         {status === "loading" ? "Đang đăng nhập..." : "Đăng nhập"}
       </button>

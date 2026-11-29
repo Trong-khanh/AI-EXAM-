@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { alert, button, card } from "@/components/ui";
 
 type Status =
   | { state: "idle" }
@@ -9,9 +10,16 @@ type Status =
   | { state: "done"; message: string }
   | { state: "error"; message: string };
 
+const KINDS = [
+  { value: "exam", label: "Đề thi" },
+  { value: "answer_key", label: "Đáp án" },
+  { value: "other", label: "Khác" },
+];
+
 export function UploadForm() {
   const router = useRouter();
   const [status, setStatus] = useState<Status>({ state: "idle" });
+  const [fileName, setFileName] = useState<string | null>(null);
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -45,6 +53,7 @@ export function UploadForm() {
         message: "Đã tải lên. Tài liệu đang chờ xử lý.",
       });
       form.reset();
+      setFileName(null);
       router.refresh();
     } catch {
       setStatus({
@@ -54,47 +63,65 @@ export function UploadForm() {
     }
   }
 
+  const uploading = status.state === "uploading";
+
   return (
-    <form
-      onSubmit={onSubmit}
-      className="flex flex-col gap-3 rounded border p-4"
-    >
-      <h2 className="font-medium">Tải tài liệu lên</h2>
-      <p className="text-xs text-zinc-600">
-        PDF, DOCX, JPG hoặc PNG, tối đa 4 MB.
-      </p>
-      <div className="flex flex-wrap items-center gap-3">
+    <form onSubmit={onSubmit} className={`${card} flex flex-col gap-4 p-4`}>
+      <h2 className="font-semibold">Tải tài liệu lên</h2>
+
+      <label className="flex cursor-pointer flex-col items-center gap-1 rounded-lg border-2 border-dashed border-line px-4 py-6 text-center transition-colors hover:border-emerald-600 hover:bg-subtle has-focus-visible:border-emerald-600">
+        <span className="text-sm font-medium">
+          {fileName ?? "Chạm để chọn file"}
+        </span>
+        <span className="text-xs text-muted">
+          PDF, DOCX, JPG hoặc PNG, tối đa 4 MB
+        </span>
         <input
           name="file"
           type="file"
           accept=".pdf,.docx,.jpg,.jpeg,.png"
           required
-          className="text-sm"
+          disabled={uploading}
+          className="sr-only"
+          onChange={(e) => {
+            setFileName(e.target.files?.[0]?.name ?? null);
+            setStatus({ state: "idle" });
+          }}
         />
-        <select
-          name="kind"
-          defaultValue="exam"
-          className="rounded border px-2 py-1 text-sm"
-        >
-          <option value="exam">Đề thi</option>
-          <option value="answer_key">Đáp án</option>
-          <option value="other">Khác</option>
-        </select>
-        <button
-          type="submit"
-          disabled={status.state === "uploading"}
-          className="rounded bg-black px-4 py-2 text-sm text-white disabled:opacity-50"
-        >
-          {status.state === "uploading" ? "Đang tải lên..." : "Tải lên"}
-        </button>
-      </div>
+      </label>
+
+      <fieldset className="flex flex-col gap-1.5" disabled={uploading}>
+        <legend className="mb-1.5 text-sm font-medium">Loại tài liệu</legend>
+        <div className="grid grid-cols-3 gap-1 rounded-lg bg-subtle p-1">
+          {KINDS.map((kind) => (
+            <label
+              key={kind.value}
+              className="flex min-h-10 cursor-pointer items-center justify-center rounded-md text-sm text-muted transition-colors has-checked:bg-surface has-checked:font-medium has-checked:text-foreground has-checked:shadow-sm has-focus-visible:outline-2 has-focus-visible:outline-emerald-600"
+            >
+              <input
+                type="radio"
+                name="kind"
+                value={kind.value}
+                defaultChecked={kind.value === "exam"}
+                className="sr-only"
+              />
+              {kind.label}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+
+      <button type="submit" disabled={uploading} className={button.primary}>
+        {uploading ? "Đang tải lên..." : "Tải lên"}
+      </button>
+
       {status.state === "done" && (
-        <p role="status" className="text-sm text-green-700">
+        <p role="status" className={alert.success}>
           {status.message}
         </p>
       )}
       {status.state === "error" && (
-        <p role="alert" className="text-sm text-red-600">
+        <p role="alert" className={alert.danger}>
           {status.message}
         </p>
       )}

@@ -1,21 +1,20 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { documentStatus } from "@/components/document-status";
+import { badge, card } from "@/components/ui";
 import { getSessionUserId } from "@/server/auth/current-user";
 import { listDocuments } from "@/server/documents/list-documents";
-
-const STATUS_LABEL: Record<string, string> = {
-  uploaded: "Đã tải lên",
-  extracting: "Đang trích xuất",
-  parsing: "Đang tách câu hỏi",
-  ready: "Sẵn sàng",
-  failed: "Lỗi",
-};
 
 const KIND_LABEL: Record<string, string> = {
   exam: "Đề thi",
   answer_key: "Đáp án",
   other: "Khác",
 };
+
+function formatSize(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / 1024 / 1024).toLocaleString("vi-VN", { maximumFractionDigits: 1 })} MB`;
+}
 
 export async function DocumentList() {
   const userId = await getSessionUserId();
@@ -24,48 +23,63 @@ export async function DocumentList() {
 
   if (docs.length === 0) {
     return (
-      <p className="text-sm text-zinc-600">
-        Chưa có tài liệu nào. Hãy tải lên đề đầu tiên.
-      </p>
+      <section className={`${card} p-6 text-center`}>
+        <p className="font-medium">Chưa có tài liệu nào</p>
+        <p className="mt-1 text-sm text-muted">
+          Tải đề đầu tiên lên ở khung phía trên.
+        </p>
+      </section>
     );
   }
 
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-left text-sm">
-        <thead className="border-b">
-          <tr>
-            <th className="py-2">Tên file</th>
-            <th>Loại</th>
-            <th>Dung lượng</th>
-            <th>Trạng thái</th>
-            <th>Ngày tải</th>
-          </tr>
-        </thead>
-        <tbody>
-          {docs.map((doc) => (
-            <tr key={doc.id} className="border-b align-top">
-              <td className="py-2 pr-3 break-all">
-                <Link
-                  href={`/documents/${doc.id}/review`}
-                  className="underline"
-                >
-                  {doc.originalName}
-                </Link>
-              </td>
-              <td>{KIND_LABEL[doc.kind] ?? doc.kind}</td>
-              <td>{(doc.sizeBytes / 1024 / 1024).toFixed(2)} MB</td>
-              <td>
-                {STATUS_LABEL[doc.status] ?? doc.status}
-                {doc.error && (
-                  <p className="text-xs text-red-600">{doc.error}</p>
-                )}
-              </td>
-              <td>{doc.createdAt.toLocaleString("vi-VN")}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+    <section className="flex flex-col gap-3">
+      <h2 className="text-sm font-semibold text-muted">
+        Đã tải lên ({docs.length})
+      </h2>
+      <ul className="flex flex-col gap-2">
+        {docs.map((doc) => {
+          const status = documentStatus(doc.status);
+          return (
+            <li key={doc.id}>
+              <Link
+                href={`/documents/${doc.id}/review`}
+                className={`${card} flex items-center gap-3 p-4 transition-colors hover:border-emerald-600`}
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-medium">{doc.originalName}</p>
+                  <p className="mt-0.5 text-xs text-muted">
+                    {KIND_LABEL[doc.kind] ?? doc.kind} ·{" "}
+                    {formatSize(doc.sizeBytes)} ·{" "}
+                    {doc.createdAt.toLocaleDateString("vi-VN")}
+                  </p>
+                  <span className={`${badge[status.tone]} mt-2`}>
+                    {status.label}
+                  </span>
+                  {doc.error && (
+                    <p className="mt-1 text-xs text-red-700 dark:text-red-400">
+                      {doc.error}
+                    </p>
+                  )}
+                </div>
+                <span aria-hidden className="text-xl text-muted">
+                  ›
+                </span>
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+export function DocumentListSkeleton() {
+  return (
+    <div className="flex flex-col gap-2" aria-label="Đang tải danh sách">
+      {[0, 1, 2].map((i) => (
+        <div key={i} className={`${card} h-24 animate-pulse bg-subtle`} />
+      ))}
     </div>
   );
 }

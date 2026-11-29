@@ -1,25 +1,42 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
+import { AppHeader } from "@/components/AppHeader";
+import { badge, card, pageMain, type Tone } from "@/components/ui";
 import { getSessionUserId } from "@/server/auth/current-user";
 import { listAttempts, listPracticeSubjects } from "@/server/practice/attempts";
 import { StartPracticeButton } from "./StartPracticeButton";
 
 export default function PracticePage() {
   return (
-    <main className="mx-auto flex max-w-3xl flex-col gap-6 p-4">
-      <header className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-2xl font-semibold">Luyện thi</h1>
-        <Link href="/documents" className="text-sm text-zinc-600 underline">
-          Tài liệu
-        </Link>
-      </header>
-      <Suspense fallback={<p className="text-sm text-zinc-600">Đang tải...</p>}>
-        <PracticeContent />
-      </Suspense>
-    </main>
+    <>
+      <AppHeader active="practice" />
+      <main className={pageMain}>
+        <div>
+          <h1 className="text-2xl font-semibold">Luyện thi</h1>
+          <p className="mt-1 text-sm text-muted">
+            Làm bài từ các câu đã duyệt và xem lại kết quả.
+          </p>
+        </div>
+        <Suspense fallback={<p className="text-sm text-muted">Đang tải...</p>}>
+          <PracticeContent />
+        </Suspense>
+      </main>
+    </>
   );
 }
+
+function scoreTone(score: number): Tone {
+  if (score >= 8) return "success";
+  if (score >= 5) return "warning";
+  return "danger";
+}
+
+const formatScore = (n: number) =>
+  n.toLocaleString("vi-VN", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
 
 async function PracticeContent() {
   const userId = await getSessionUserId();
@@ -32,22 +49,31 @@ async function PracticeContent() {
   return (
     <>
       <section className="flex flex-col gap-3">
-        <h2 className="text-lg font-medium">Luyện theo môn</h2>
+        <h2 className="text-sm font-semibold text-muted">Luyện theo môn</h2>
         {subjects.length === 0 ? (
-          <p className="text-sm text-zinc-600">
-            Chưa có câu hỏi đã duyệt. Hãy duyệt câu ở trang tài liệu trước.
-          </p>
+          <div className={`${card} p-6 text-center`}>
+            <p className="font-medium">Chưa có câu hỏi đã duyệt</p>
+            <p className="mt-1 text-sm text-muted">
+              Mở một tài liệu và duyệt câu hỏi trước khi luyện.
+            </p>
+            <Link
+              href="/documents"
+              className="mt-3 inline-block text-sm font-medium text-emerald-700 underline dark:text-emerald-400"
+            >
+              Đi tới Tài liệu
+            </Link>
+          </div>
         ) : (
           <ul className="flex flex-col gap-2">
             {subjects.map((s) => (
               <li
                 key={s.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3"
+                className={`${card} flex items-center justify-between gap-3 p-4`}
               >
-                <span className="text-sm">
-                  {s.nameVi}{" "}
-                  <span className="text-zinc-600">({s.count} câu)</span>
-                </span>
+                <div>
+                  <p className="font-medium">{s.nameVi}</p>
+                  <p className="text-sm text-muted">{s.count} câu đã duyệt</p>
+                </div>
                 <StartPracticeButton subjectId={s.id} label="Bắt đầu" />
               </li>
             ))}
@@ -56,25 +82,41 @@ async function PracticeContent() {
       </section>
 
       <section className="flex flex-col gap-3">
-        <h2 className="text-lg font-medium">Các lượt đã làm</h2>
+        <h2 className="text-sm font-semibold text-muted">Lịch sử làm bài</h2>
         {attempts.length === 0 ? (
-          <p className="text-sm text-zinc-600">Chưa có lượt làm bài nào.</p>
+          <p className={`${card} p-6 text-center text-sm text-muted`}>
+            Chưa có lượt làm bài nào.
+          </p>
         ) : (
           <ul className="flex flex-col gap-2">
             {attempts.map((a) => (
               <li key={a.id}>
                 <Link
                   href={`/practice/${a.id}`}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm hover:bg-zinc-50"
+                  className={`${card} flex items-center gap-3 p-4 transition-colors hover:border-emerald-600`}
                 >
-                  <span>
-                    {a.subjectName ?? "Nhiều môn"} · {a.questionCount} câu ·{" "}
-                    {a.startedAt.toLocaleString("vi-VN")}
-                  </span>
-                  <span className="font-medium">
-                    {a.submittedAt === null
-                      ? "Đang làm"
-                      : `${(a.score ?? 0).toFixed(2)} / 10`}
+                  <div className="min-w-0 flex-1">
+                    <p className="font-medium">
+                      {a.subjectName ?? "Nhiều môn"} · {a.questionCount} câu
+                    </p>
+                    <p className="text-sm text-muted">
+                      {a.startedAt.toLocaleString("vi-VN", {
+                        dateStyle: "short",
+                        timeStyle: "short",
+                      })}
+                    </p>
+                  </div>
+                  {a.submittedAt === null ? (
+                    <span className={badge.info}>Đang làm</span>
+                  ) : (
+                    <span
+                      className={`${badge[scoreTone(a.score ?? 0)]} px-3 py-1 text-sm tabular-nums`}
+                    >
+                      {formatScore(a.score ?? 0)}
+                    </span>
+                  )}
+                  <span aria-hidden className="text-xl text-muted">
+                    ›
                   </span>
                 </Link>
               </li>
