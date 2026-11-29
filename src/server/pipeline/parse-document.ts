@@ -4,6 +4,8 @@ import { requestJson, type DeepSeekRequest } from "@/server/ai/deepseek";
 import { PermanentJobError } from "@/server/jobs/errors";
 import {
   chunkPages,
+  dropAnswers,
+  hasAnswerKey,
   splitBatch,
   type BatchResult,
   type ParsedQuestion,
@@ -66,7 +68,8 @@ export async function parseDocument(
       system,
       user: chunk.text,
     });
-    batches.push(splitBatch(payload));
+    const batch = splitBatch(payload);
+    batches.push(hasAnswerKey(chunk.text) ? batch : dropAnswers(batch));
   }
 
   await prisma.$transaction(async (tx) => {

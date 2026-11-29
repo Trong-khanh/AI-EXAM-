@@ -51,7 +51,7 @@ beforeEach(() => {
     { id: MATH_ID, code: "MATH" },
   ]);
   prismaMock.documentPage.findMany.mockResolvedValue([
-    { pageNo: 1, rawText: "Câu 1: She ___ to school every day." },
+    { pageNo: 1, rawText: "Câu 1: She ___ to school every day.\nĐáp án: 1B" },
   ]);
   prismaMock.question.count.mockResolvedValue(0);
   prismaMock.document.update.mockResolvedValue({});

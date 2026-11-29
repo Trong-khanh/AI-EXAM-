@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { chunkPages, splitBatch } from "@/server/parsing/normalize";
+import {
+  chunkPages,
+  dropAnswers,
+  hasAnswerKey,
+  splitBatch,
+} from "@/server/parsing/normalize";
 import { groupLines } from "@/server/extraction/docx";
 
 const mcq = {
@@ -76,5 +81,25 @@ describe("splitBatch", () => {
   it("ném lỗi khi response thiếu mảng questions, để job thử lại thay vì bỏ chunk", () => {
     expect(() => splitBatch({ answer: "oops" })).toThrow("questions");
     expect(() => splitBatch(null)).toThrow("questions");
+  });
+});
+
+describe("đáp án chỉ được giữ khi văn bản có khu vực đáp án", () => {
+  it("nhận diện được dấu hiệu đáp án trong đề", () => {
+    expect(hasAnswerKey("Đáp án: 1A 2B")).toBe(true);
+    expect(hasAnswerKey("Answer key: 1-B")).toBe(true);
+    expect(hasAnswerKey("Answer: B")).toBe(true);
+  });
+
+  it("không coi cụm 'answer sheet' trong hướng dẫn là đáp án", () => {
+    expect(
+      hasAnswerKey("mark the letter A, B, C or D on your answer sheet"),
+    ).toBe(false);
+  });
+
+  it("bỏ đáp án AI tự suy ra khi văn bản không có khu vực đáp án", () => {
+    const batch = splitBatch({ questions: [mcq] });
+    expect(batch.valid[0].answer).toBe("b");
+    expect(dropAnswers(batch).valid[0].answer).toBeNull();
   });
 });

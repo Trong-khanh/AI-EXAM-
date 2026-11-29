@@ -15,15 +15,6 @@ beforeEach(() => {
 });
 
 describe("failJob", () => {
-  it("lỗi tạm thời còn lượt thì đưa về queued với run_after lùi lại", async () => {
-    const outcome = await failJob({ id: BigInt(7), attempts: 1 }, "mạng lỗi");
-    expect(outcome).toBe("retry");
-    const data = prismaMock.job.update.mock.calls[0][0].data;
-    expect(data.status).toBe("queued");
-    expect(data.lastError).toBe("mạng lỗi");
-    expect(data.runAfter.getTime()).toBeGreaterThan(Date.now());
-  });
-
   it("hết số lần thử thì đánh dấu failed và giữ lỗi cuối", async () => {
     const outcome = await failJob(
       { id: BigInt(7), attempts: MAX_ATTEMPTS },

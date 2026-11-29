@@ -86,6 +86,21 @@ export function splitBatch(payload: unknown): BatchResult {
   return result;
 }
 
+// Đáp án chỉ được tin khi văn bản thật sự có khu vực đáp án. Không có dấu hiệu này thì
+// mọi đáp án AI trả về là tự suy ra, không phải của đề, nên bỏ đi.
+const ANSWER_MARKER = /đáp\s*án|answer\s*key|answers?\s*:/i;
+
+export function hasAnswerKey(text: string): boolean {
+  return ANSWER_MARKER.test(text);
+}
+
+export function dropAnswers(batch: BatchResult): BatchResult {
+  return {
+    valid: batch.valid.map((q) => ({ ...q, answer: null })),
+    invalid: batch.invalid,
+  };
+}
+
 function rawText(item: unknown): string {
   if (typeof item === "object" && item !== null && "stem" in item) {
     const stem = (item as { stem: unknown }).stem;

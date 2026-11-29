@@ -43,17 +43,21 @@ export async function failJob(
   { permanent = false }: { permanent?: boolean } = {},
 ): Promise<"retry" | "failed"> {
   const exhausted = permanent || job.attempts >= MAX_ATTEMPTS;
-  await prisma.job.update({
-    where: { id: job.id },
-    data: exhausted
-      ? { status: "failed", lockedAt: null, lastError: message }
-      : {
-          status: "queued",
-          lockedAt: null,
-          lastError: message,
-          runAfter: new Date(Date.now() + retryDelayMs(job.attempts)),
-        },
-  });
+  if (exhausted) {
+    await prisma.job.update({
+      where: { id: job.id },
+      data: { status: "failed", lockedAt: null, lastError: message },
+    });
+  } else {
+    // Tính run_after bằng đồng hồ của DB: truyền Date từ JS qua Prisma bị hiểu theo múi giờ của phiên, lệch nhiều giờ.
+    const delaySeconds = Math.round(retryDelayMs(job.attempts) / 1000);
+    await prisma.$executeRaw`
+      UPDATE jobs
+      SET status = 'queued', locked_at = NULL, last_error = ${message},
+          run_after = now() + make_interval(secs => ${delaySeconds})
+      WHERE id = ${job.id}
+    `;
+  }
   return exhausted ? "failed" : "retry";
 }
 
