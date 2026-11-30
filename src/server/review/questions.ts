@@ -2,6 +2,8 @@ import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { parsedQuestionSchema } from "@/server/parsing/normalize";
 import { z } from "zod";
+import { enqueueEnrichOnce } from "@/server/pipeline/enrich-document";
+import { pickAnswerKey } from "@/server/practice/attempts";
 
 export type ReviewQuestion = {
   id: string;
@@ -10,7 +12,10 @@ export type ReviewQuestion = {
   stem: string;
   options: { label: string; text: string }[] | null;
   reviewStatus: "pending" | "approved" | "rejected";
-  answer: { value: string; verified: boolean } | null;
+  answer: {
+    value: string;
+    source: "official" | "user" | "scraped" | "ai";
+  } | null;
 };
 
 const selectQuestion = {
@@ -21,23 +26,29 @@ const selectQuestion = {
   options: true,
   reviewStatus: true,
   answerKeys: {
-    select: { correctOption: true, correctValue: true, verified: true },
+    select: { correctOption: true, correctValue: true, source: true },
     orderBy: { id: "asc" as const },
-    take: 1,
   },
 } satisfies Prisma.QuestionSelect;
 
 type Row = Prisma.QuestionGetPayload<{ select: typeof selectQuestion }>;
 
-function toDto(row: Row): ReviewQuestion {
-  const key = row.answerKeys[0];
-  const value =
+function keyValue(
+  key: { correctOption: string | null; correctValue: unknown } | null,
+): string | null {
+  return (
     key?.correctOption ??
     (typeof key?.correctValue === "object" &&
     key.correctValue !== null &&
     "text" in key.correctValue
       ? String(key.correctValue.text)
-      : null);
+      : null)
+  );
+}
+
+function toDto(row: Row): ReviewQuestion {
+  const key = pickAnswerKey(row.answerKeys);
+  const value = keyValue(key);
   return {
     id: row.id,
     subjectId: row.subjectId,
@@ -45,7 +56,7 @@ function toDto(row: Row): ReviewQuestion {
     stem: row.stem,
     options: row.options as ReviewQuestion["options"],
     reviewStatus: row.reviewStatus,
-    answer: key && value !== null ? { value, verified: key.verified } : null,
+    answer: key && value !== null ? { value, source: key.source } : null,
   };
 }
 
@@ -69,7 +80,8 @@ export async function listDocumentQuestions(
 
 export const questionPatchSchema = z
   .object({
-    stem: parsedQuestionSchema.shape.stem.optional(),
+    // Stem có thể gồm cả đoạn văn dùng chung, nên dài hơn giới hạn của một câu khi tách.
+    stem: z.string().trim().min(1).max(30000).optional(),
     subjectId: z.number().int().positive().optional(),
     options: parsedQuestionSchema.shape.options.optional(),
     answer: parsedQuestionSchema.shape.answer.optional(),
@@ -92,9 +104,37 @@ export async function updateQuestion(
 ): Promise<ReviewQuestion> {
   const current = await prisma.question.findFirst({
     where: { id: questionId, document: { userId } },
-    select: { id: true, questionType: true, options: true },
+    select: {
+      id: true,
+      questionType: true,
+      options: true,
+      stem: true,
+      reviewStatus: true,
+      documentId: true,
+      answerKeys: selectQuestion.answerKeys,
+    },
   });
   if (!current) throw new NotFoundError("Không tìm thấy câu hỏi.");
+
+  // Màn hình luôn gửi kèm nội dung và đáp án đang hiển thị (có thể là đáp án AI), nên chỉ coi là "sửa"
+  // khi giá trị thật sự khác. Nếu không, chỉ bấm "Câu này đúng" cũng biến đáp án AI thành đáp án của đề.
+  const nextAnswer =
+    patch.answer === undefined || patch.answer === null
+      ? patch.answer
+      : current.questionType === "mcq"
+        ? patch.answer.toUpperCase()
+        : patch.answer;
+  const answerChanged =
+    nextAnswer !== undefined &&
+    nextAnswer !== keyValue(pickAnswerKey(current.answerKeys));
+  const contentChanged =
+    (patch.stem !== undefined && patch.stem !== current.stem) ||
+    (patch.options !== undefined &&
+      JSON.stringify(patch.options) !== JSON.stringify(current.options));
+  const reinstated =
+    current.reviewStatus === "rejected" &&
+    patch.reviewStatus !== undefined &&
+    patch.reviewStatus !== "rejected";
 
   const nextType = current.questionType;
   const effectiveOptions =
@@ -131,21 +171,32 @@ export async function updateQuestion(
       },
     });
 
-    if (patch.answer !== undefined) {
+    if (answerChanged) {
       await tx.answerKey.deleteMany({
         where: { questionId, source: "official" },
       });
-      if (patch.answer !== null) {
+      if (nextAnswer) {
         await tx.answerKey.create({
           data: {
             questionId,
+            // Người dùng tự nhập đáp án: thay đáp án của đề và được tin ngay, không cần bước xác nhận.
             source: "official",
-            verified: false,
+            verified: true,
             ...(nextType === "mcq"
-              ? { correctOption: patch.answer.toUpperCase() }
-              : { correctValue: { text: patch.answer } }),
+              ? { correctOption: nextAnswer }
+              : { correctValue: { text: nextAnswer } }),
           },
         });
+      }
+    }
+
+    // Lời giải và đáp án AI cũ không còn khớp câu đã sửa (hoặc câu bị loại trước đó chưa từng được giải):
+    // xoá đi rồi xếp job giải lại. Đề vẫn làm được trong lúc chờ, câu này tạm thời chưa có đáp án AI.
+    if (contentChanged || answerChanged || reinstated) {
+      await tx.aiExplanation.deleteMany({ where: { questionId } });
+      await tx.answerKey.deleteMany({ where: { questionId, source: "ai" } });
+      if (current.documentId) {
+        await enqueueEnrichOnce(tx, current.documentId);
       }
     }
 

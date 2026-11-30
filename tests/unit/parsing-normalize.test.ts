@@ -5,6 +5,7 @@ import {
   hasAnswerKey,
   splitBatch,
 } from "@/server/parsing/normalize";
+import { splitStem } from "@/lib/passage";
 import { groupLines } from "@/server/extraction/docx";
 
 const mcq = {
@@ -101,5 +102,47 @@ describe("đáp án chỉ được giữ khi văn bản có khu vực đáp án"
     const batch = splitBatch({ questions: [mcq] });
     expect(batch.valid[0].answer).toBe("b");
     expect(dropAnswers(batch).valid[0].answer).toBeNull();
+  });
+});
+
+describe("splitBatch với đoạn văn dùng chung", () => {
+  const question = (extra: Record<string, unknown>) => ({
+    subjectCode: "ENG",
+    type: "mcq",
+    stem: "Question 9.",
+    options: [
+      { label: "A", text: "volume" },
+      { label: "B", text: "number" },
+    ],
+    answer: null,
+    ...extra,
+  });
+
+  it("ghép đoạn văn vào trước câu hỏi theo passageId, câu độc lập giữ nguyên", () => {
+    const result = splitBatch({
+      passages: [
+        { id: "P1", text: "DIFF 2025 features the largest (9) ___ of teams." },
+      ],
+      questions: [
+        question({ passageId: "P1" }),
+        question({ passageId: null, stem: "Câu độc lập." }),
+      ],
+    });
+    expect(splitStem(result.valid[0].stem)).toEqual({
+      passage: "DIFF 2025 features the largest (9) ___ of teams.",
+      question: "Question 9.",
+    });
+    expect(result.valid[1].stem).toBe("Câu độc lập.");
+  });
+
+  it("passageId không khớp đoạn nào hoặc đoạn văn sai cấu trúc thì giữ câu hỏi như cũ", () => {
+    const result = splitBatch({
+      passages: [{ id: "P1" }, "rác"],
+      questions: [question({ passageId: "P1" }), question({ passageId: "P9" })],
+    });
+    expect(result.valid.map((q) => q.stem)).toEqual([
+      "Question 9.",
+      "Question 9.",
+    ]);
   });
 });

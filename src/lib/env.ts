@@ -8,6 +8,8 @@ const envSchema = z.object({
   // Chỉ worker cần khóa này; app web vẫn chạy khi chưa đặt.
   DEEPSEEK_API_KEY: z.string().min(1).optional(),
   DEEPSEEK_MODEL: z.string().min(1).default("deepseek-flash"),
+  // Chặn chi phí DeepSeek: số lần gọi AI tối đa mỗi ngày (giờ Việt Nam).
+  AI_DAILY_LIMIT: z.coerce.number().int().min(0).default(50),
 });
 
 export type Env = z.infer<typeof envSchema>;

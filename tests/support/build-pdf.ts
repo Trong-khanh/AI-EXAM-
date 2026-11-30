@@ -1,6 +1,6 @@
 // Tạo PDF tối giản ngay trong test để không phải commit file đề thật hay binary.
-// Mỗi phần tử là text của một trang; chuỗi rỗng tạo trang không có chữ (giống trang scan).
-export function buildPdf(pages: string[]): Buffer {
+// Mỗi phần tử là text của một trang (mảng thì mỗi phần tử một dòng); chuỗi rỗng tạo trang không có chữ (giống trang scan).
+export function buildPdf(pages: (string | string[])[]): Buffer {
   const objects: string[] = [];
   const pageRefs = pages.map((_, i) => `${3 + i * 2} 0 R`).join(" ");
   const fontObj = 3 + pages.length * 2;
@@ -11,7 +11,9 @@ export function buildPdf(pages: string[]): Buffer {
     objects.push(
       `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 1200 300] /Contents ${contentObj} 0 R /Resources << /Font << /F1 ${fontObj} 0 R >> >> >>`,
     );
-    const stream = text ? `BT /F1 12 Tf 20 250 Td (${text}) Tj ET` : "";
+    const lines = typeof text === "string" ? [text] : text;
+    const shown = lines.map((line) => `(${line}) Tj`).join(" 0 -20 Td ");
+    const stream = text.length ? `BT /F1 12 Tf 20 250 Td ${shown} ET` : "";
     objects.push(
       `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
     );

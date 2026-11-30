@@ -6,10 +6,24 @@ import { AppHeader } from "@/components/AppHeader";
 import { documentStatus } from "@/components/document-status";
 import { alert, badge, card, pageMain } from "@/components/ui";
 import { getSessionUserId } from "@/server/auth/current-user";
+import { checkQuality } from "@/server/parsing/quality";
 import { loadReviewPage } from "@/server/review/load-review-page";
+import type { ReviewQuestion } from "@/server/review/questions";
 import { ReviewList } from "./ReviewList";
 
 const IN_PROGRESS = new Set(["uploaded", "extracting", "parsing"]);
+
+// Lý do gắn cờ được tính lại từ nội dung câu, nên sửa câu xong là lý do cũng cập nhật theo.
+function questionFlags(questions: ReviewQuestion[]): Record<string, string[]> {
+  const { flags } = checkQuality(
+    questions.map((q) => ({
+      type: q.questionType,
+      stem: q.stem,
+      options: q.options,
+    })),
+  );
+  return Object.fromEntries(questions.map((q, i) => [q.id, flags[i]]));
+}
 
 // Truy cập params và cookie phải nằm trong Suspense để Next.js vẫn prerender được khung trang.
 export default function ReviewPage({
@@ -52,12 +66,18 @@ async function ReviewContent({ params }: { params: Promise<{ id: string }> }) {
   return (
     <>
       <header className="flex flex-col gap-2">
-        <h1 className="text-2xl font-semibold break-words">Duyệt câu hỏi</h1>
+        <h1 className="text-2xl font-semibold break-words">Xem đề</h1>
         <div className="flex flex-wrap items-center gap-2 text-sm text-muted">
           <span className="break-all">{document.originalName}</span>
           <span className={badge[status.tone]}>{status.label}</span>
         </div>
-        {document.error && <p className={alert.danger}>{document.error}</p>}
+        {document.error && (
+          <p
+            className={`${document.status === "failed" ? alert.danger : alert.warning} whitespace-pre-line`}
+          >
+            {document.error}
+          </p>
+        )}
       </header>
 
       {questions.length === 0 ? (
@@ -76,7 +96,9 @@ async function ReviewContent({ params }: { params: Promise<{ id: string }> }) {
       ) : (
         <ReviewList
           documentId={document.id}
+          ready={document.status === "ready"}
           initial={questions}
+          flags={questionFlags(questions)}
           subjects={subjects}
         />
       )}

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { QuestionStem } from "@/components/QuestionStem";
 import { badge, button, card, type Tone } from "@/components/ui";
 import type { UserAnswer } from "@/server/practice/answer-schema";
 import type { AttemptQuestion } from "@/server/practice/attempts";
@@ -66,6 +67,9 @@ export function AttemptResult({
     { value: "right", label: "Đúng", count: count("right") },
     { value: "ungraded", label: "Chưa chấm", count: count("ungraded") },
   ];
+  const aiGraded = questions.filter(
+    (q) => q.result?.answerSource === "ai",
+  ).length;
   const visible = items.filter(
     (it) => filter === "all" || it.outcome === filter,
   );
@@ -98,7 +102,13 @@ export function AttemptResult({
         </dl>
         {count("ungraded") > 0 && (
           <p className="text-xs text-muted">
-            Câu chưa có đáp án đã duyệt được tính 0 điểm.
+            Câu AI chưa giải được nên chưa có đáp án, được tính 0 điểm.
+          </p>
+        )}
+        {aiGraded > 0 && (
+          <p className="text-xs text-muted">
+            {aiGraded} câu được chấm bằng đáp án do AI giải (đề không có đáp
+            án), có thể sai.
           </p>
         )}
         <Link href="/practice" className={button.secondary}>
@@ -146,6 +156,12 @@ export function AttemptResult({
                 <span className={badge[OUTCOME[o].tone]}>
                   {OUTCOME[o].label}
                 </span>
+                {q.result?.answerSource === "ai" && (
+                  <span className={badge.info}>Đáp án AI</span>
+                )}
+                {q.result?.flagged && (
+                  <span className={badge.warning}>Đề có thể bị đọc sai</span>
+                )}
                 {q.result && (
                   <span className="ml-auto text-sm text-muted tabular-nums">
                     {formatPoints(q.result.points)} /{" "}
@@ -153,13 +169,81 @@ export function AttemptResult({
                   </span>
                 )}
               </div>
-              <p className="leading-relaxed whitespace-pre-wrap">{q.stem}</p>
+              <QuestionStem stem={q.stem} passageOpen={false} />
               <AnswerReview question={q} />
+              {q.result?.explanation && (
+                <ExplanationPanel
+                  explanation={q.result.explanation}
+                  defaultOpen={o !== "right"}
+                />
+              )}
             </li>
           ))}
         </ol>
       )}
     </div>
+  );
+}
+
+type Explanation = NonNullable<
+  NonNullable<AttemptQuestion["result"]>["explanation"]
+>;
+
+// Câu sai, bỏ trống hoặc chưa chấm thì mở sẵn lời giải; câu làm đúng thì để người dùng tự mở.
+function ExplanationPanel({
+  explanation,
+  defaultOpen,
+}: {
+  explanation: Explanation;
+  defaultOpen: boolean;
+}) {
+  return (
+    <details
+      open={defaultOpen}
+      className="group rounded-lg border border-line bg-subtle/60 [&_summary::-webkit-details-marker]:hidden"
+    >
+      <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-3 text-sm font-medium">
+        <span>
+          Lời giải{" "}
+          <span className="font-normal text-muted">
+            (do AI viết, có thể sai)
+          </span>
+        </span>
+        <span aria-hidden className="text-muted group-open:rotate-180">
+          ▾
+        </span>
+      </summary>
+      <div className="flex flex-col gap-3 border-t border-line px-3 py-3 text-sm leading-relaxed">
+        <p className="font-medium">{explanation.summary}</p>
+        {explanation.steps.length > 0 && (
+          <ol className="flex list-decimal flex-col gap-1 pl-5">
+            {explanation.steps.map((step, i) => (
+              <li key={i}>{step}</li>
+            ))}
+          </ol>
+        )}
+        {explanation.options.length > 0 && (
+          <ul className="flex flex-col gap-1.5">
+            {explanation.options.map((o, i) => (
+              <li key={`${o.label}-${i}`} className="flex gap-2">
+                <span className="font-semibold">{o.label}.</span>
+                <span className="flex-1">{o.why}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="rounded-lg bg-surface px-3 py-2">
+          <p className="text-xs font-semibold tracking-wide text-muted uppercase">
+            Ví dụ
+          </p>
+          <p className="mt-1 whitespace-pre-line">{explanation.example}</p>
+        </div>
+        <p>
+          <span className="font-semibold">Mẹo: </span>
+          {explanation.tip}
+        </p>
+      </div>
+    </details>
   );
 }
 

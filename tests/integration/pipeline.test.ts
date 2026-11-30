@@ -42,7 +42,7 @@ describe("extractDocument trên DB thật", () => {
 });
 
 describe("parseDocument trên DB thật", () => {
-  it("ghi câu pending và đáp án verified = false; chạy lại không gọi AI và không tạo câu trùng", async () => {
+  it("câu nghi ngờ bị gắn cờ, câu hỏng bị loại, đáp án của đề được tin; xếp job enrich; chạy lại không gọi AI và không tạo câu trùng", async () => {
     const userId = await createTestUser();
     const docId = await createTestDocument(userId, { status: "parsing" });
     await extractDocument(docId, fakeStorage(buildPdf([PAGE_ONE, PAGE_TWO])));
@@ -82,23 +82,30 @@ describe("parseDocument trên DB thật", () => {
     });
     expect(questions).toHaveLength(2);
 
+    // Trắc nghiệm chỉ 2 lựa chọn: không đạt kiểm tra (đề THPT có 4) nên bị gắn cờ cần xem lại.
     const valid = questions[0];
     expect(valid.reviewStatus).toBe("pending");
     expect(valid.subjectId).toBe(await englishSubjectId());
     expect(valid.answerKeys[0]).toMatchObject({
       correctOption: "B",
       source: "official",
-      verified: false,
+      verified: true,
     });
 
     const invalid = questions[1];
     expect(invalid.questionType).toBe("short_answer");
-    expect(invalid.reviewStatus).toBe("pending");
+    expect(invalid.reviewStatus).toBe("rejected");
     expect(invalid.answerKeys).toHaveLength(0);
 
+    // Chưa ready cho tới khi job enrich giải xong; chỉ có đúng một job enrich dù parse chạy hai lần.
     const doc = await prisma.document.findUniqueOrThrow({
       where: { id: docId },
     });
-    expect(doc.status).toBe("ready");
+    expect(doc.status).toBe("parsing");
+    const enrichJobs = await prisma.$queryRaw<{ n: bigint }[]>`
+      SELECT count(*) AS n FROM jobs
+      WHERE type = 'enrich' AND payload->>'documentId' = ${docId}
+    `;
+    expect(Number(enrichJobs[0].n)).toBe(1);
   });
 });

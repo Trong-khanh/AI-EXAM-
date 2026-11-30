@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { composeStem } from "@/lib/passage";
 
 export const QUESTION_TYPES = [
   "mcq",
@@ -7,8 +8,9 @@ export const QUESTION_TYPES = [
 ] as const;
 export type QuestionType = (typeof QUESTION_TYPES)[number];
 
-// Mỗi chunk phải đủ nhỏ để một lần gọi DeepSeek không bị cắt giữa chừng, nhưng đủ lớn để ít lần gọi (tiết kiệm chi phí).
-export const CHUNK_CHARS = 12_000;
+// Đủ lớn để một đề THPT thông thường (đo thật: đề 40 câu ~20.000 ký tự) đi trọn một lần gọi: chia đoạn thì
+// bài đọc có thể nằm ở đoạn khác với câu hỏi của nó. Đầu ra tương ứng nằm trong PARSE_MAX_TOKENS.
+export const CHUNK_CHARS = 32_000;
 
 export type PageText = { pageNo: number; rawText: string };
 export type TextChunk = { text: string; firstPage: number; lastPage: number };
@@ -49,6 +51,10 @@ const optionSchema = z.object({
 export const parsedQuestionSchema = z
   .object({
     subjectCode: z.string().trim().min(1).max(10).nullable(),
+    // Số câu in trong đề, dùng để phát hiện câu bị thiếu khi tách.
+    number: z.number().int().positive().max(500).nullable().optional(),
+    // Mã đoạn văn dùng chung trong mảng passages; câu cần đọc đoạn văn mới trả lời được thì phải có.
+    passageId: z.string().trim().min(1).max(20).nullable().optional(),
     type: z.enum(QUESTION_TYPES),
     stem: z.string().trim().min(1).max(8000),
     options: z.array(optionSchema).max(10).nullable(),
@@ -67,8 +73,26 @@ export type BatchResult = {
   invalid: { raw: string }[];
 };
 
+const passageSchema = z.object({
+  id: z.string().trim().min(1).max(20),
+  text: z.string().trim().min(1).max(20000),
+});
+
+// AI trả mỗi đoạn văn một lần (lặp lại theo từng câu sẽ vượt giới hạn token); ghép lại vào stem ở đây.
+function readPassages(payload: unknown): Map<string, string> {
+  const list = (payload as { passages?: unknown } | null)?.passages;
+  const map = new Map<string, string>();
+  if (!Array.isArray(list)) return map;
+  for (const item of list) {
+    const parsed = passageSchema.safeParse(item);
+    if (parsed.success) map.set(parsed.data.id, parsed.data.text);
+  }
+  return map;
+}
+
 // Validate từng câu riêng: một câu lỗi không làm mất cả chunk.
 export function splitBatch(payload: unknown): BatchResult {
+  const passages = readPassages(payload);
   const list = (payload as { questions?: unknown } | null)?.questions;
   // Thiếu mảng là response hỏng, không phải "không có câu nào"; ném lỗi để job thử lại thay vì âm thầm bỏ chunk.
   if (!Array.isArray(list)) {
@@ -78,7 +102,13 @@ export function splitBatch(payload: unknown): BatchResult {
   for (const item of list) {
     const parsed = parsedQuestionSchema.safeParse(item);
     if (parsed.success) {
-      result.valid.push(parsed.data);
+      const passage = parsed.data.passageId
+        ? passages.get(parsed.data.passageId)
+        : undefined;
+      result.valid.push({
+        ...parsed.data,
+        stem: composeStem(passage, parsed.data.stem),
+      });
     } else {
       result.invalid.push({ raw: rawText(item) });
     }
