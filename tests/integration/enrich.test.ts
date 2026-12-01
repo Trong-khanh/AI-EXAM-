@@ -15,6 +15,7 @@ import {
   saveAnswer,
   submitAttempt,
 } from "@/server/practice/attempts";
+import { updateQuestion } from "@/server/review/questions";
 import {
   createTestDocument,
   createTestUser,
@@ -329,6 +330,86 @@ describe("enrichDocument trên DB thật", () => {
     });
     expect(row.reviewStatus).toBe("rejected");
     expect(await enrichJobs(docId)).toBe(1);
+  });
+
+  it("người dùng sửa câu trong lúc AI đang giải: bỏ lời giải cũ của câu đó, giải lại theo nội dung mới", async () => {
+    const user = await createTestUser();
+    const docId = await createTestDocument(user, { status: "parsing" });
+    const target = await createMcq(docId);
+    const other = await createMcq(docId);
+    const prompts: string[] = [];
+    let editDuringCall = true;
+    const ask = vi.fn(
+      async (req: { user: string }): Promise<JsonCompletion> => {
+        prompts.push(req.user);
+        if (editDuringCall) {
+          editDuringCall = false;
+          await updateQuestion(user, target.id, { stem: "Câu đã sửa" });
+        }
+        return fakeAi(() => "B")(req);
+      },
+    );
+
+    expect(await run(docId, ask)).toBe("more");
+    const stale = await prisma.question.findUniqueOrThrow({
+      where: { id: target.id },
+      include: { answerKeys: true, explanations: true },
+    });
+    expect(stale.answerKeys).toEqual([]);
+    expect(stale.explanations).toEqual([]);
+    expect(
+      await prisma.aiExplanation.count({ where: { questionId: other.id } }),
+    ).toBe(1);
+    expect(await enrichJobs(docId)).toBe(1);
+
+    expect(await run(docId, ask)).toBe("done");
+    expect(prompts[1]).toContain("Câu đã sửa");
+    expect(
+      await prisma.aiExplanation.count({ where: { questionId: target.id } }),
+    ).toBe(1);
+  });
+
+  it("đáp án người dùng tự sửa được gửi cho AI thay đáp án của đề, và AI khác ý cũng không gắn cờ lại", async () => {
+    const user = await createTestUser();
+    const docId = await createTestDocument(user, { status: "parsing" });
+    const q = await createMcq(docId, "C");
+    await updateQuestion(user, q.id, { answer: "B", reviewStatus: "approved" });
+    const ask = fakeAi(() => "D");
+
+    await run(docId, ask);
+
+    const sent = JSON.parse(ask.mock.calls[0][0].user) as {
+      questions: { officialAnswer: string | null }[];
+    };
+    expect(sent.questions[0].officialAnswer).toBe("B");
+    const row = await prisma.question.findUniqueOrThrow({
+      where: { id: q.id },
+      include: { answerKeys: { orderBy: { source: "asc" } } },
+    });
+    expect(row.reviewStatus).toBe("approved");
+    expect(row.answerKeys.map((k) => [k.source, k.correctOption])).toEqual([
+      ["official", "C"],
+      ["user", "B"],
+    ]);
+  });
+
+  it("hạn mức tính job vào ngày được phép chạy: job hoãn từ hôm qua tính hôm nay, job hoãn sang mai thì không", async () => {
+    const user = await createTestUser();
+    const docId = await createTestDocument(user, { status: "parsing" });
+    const payload = JSON.stringify({ documentId: docId });
+    const before = await aiCallsToday();
+    await prisma.$executeRaw`
+      INSERT INTO jobs (type, payload, created_at, run_after) VALUES
+        ('enrich', ${payload}::jsonb, now() - interval '1 day',
+         date_trunc('day', now() AT TIME ZONE 'Asia/Ho_Chi_Minh') AT TIME ZONE 'Asia/Ho_Chi_Minh')
+    `;
+    expect(await aiCallsToday()).toBe(before + 1);
+    await prisma.$executeRaw`
+      INSERT INTO jobs (type, payload, created_at, run_after) VALUES
+        ('enrich', ${payload}::jsonb, now(),
+         (date_trunc('day', now() AT TIME ZONE 'Asia/Ho_Chi_Minh') + interval '1 day') AT TIME ZONE 'Asia/Ho_Chi_Minh')
+    `;
+    expect(await aiCallsToday()).toBe(before + 1);
   });
 
   it("lô rỗng (đã giải hết) cũng gỡ thông báo tạm dừng khi chuyển ready", async () => {

@@ -75,17 +75,28 @@ describe("review trên DB thật", () => {
     expect(reverted.answer).toEqual({ value: "A", source: "official" });
   });
 
-  it("đổi đáp án giữ đúng một đáp án chính thức và viết hoa chữ cái", async () => {
+  it("người dùng sửa đáp án: lưu là 'user', thắng đáp án của đề nhưng giữ đáp án của đề; sửa lại không tạo bản trùng", async () => {
     const owner = await createTestUser();
     const docId = await createTestDocument(owner);
     const question = await createMcq(docId);
 
     const updated = await updateQuestion(owner, question.id, { answer: "b" });
-    expect(updated.answer).toEqual({ value: "B", source: "official" });
-    const keys = await prisma.answerKey.count({
+    expect(updated.answer).toEqual({ value: "B", source: "user" });
+    await updateQuestion(owner, question.id, { answer: "A" });
+    await updateQuestion(owner, question.id, { answer: "b" });
+    const keys = await prisma.answerKey.findMany({
       where: { questionId: question.id },
+      orderBy: { source: "asc" },
+      select: { source: true, correctOption: true, verified: true },
     });
-    expect(keys).toBe(1);
+    expect(keys).toEqual([
+      { source: "official", correctOption: "A", verified: false },
+      { source: "user", correctOption: "B", verified: true },
+    ]);
+
+    // Xoá đáp án nghĩa là đề coi như không có đáp án, kể cả đáp án in trong đề.
+    const cleared = await updateQuestion(owner, question.id, { answer: null });
+    expect(cleared.answer).toBeNull();
   });
 
   it("không cho trắc nghiệm còn dưới 2 lựa chọn, kể cả khi đang duyệt", async () => {
@@ -122,10 +133,11 @@ describe("review trên DB thật", () => {
     });
     expect(updated.answer).toEqual({ value: "B", source: "ai" });
     expect(
-      await prisma.answerKey.count({
-        where: { questionId: question.id, source: "official" },
+      await prisma.answerKey.findMany({
+        where: { questionId: question.id },
+        select: { source: true, verified: true },
       }),
-    ).toBe(0);
+    ).toEqual([{ source: "ai", verified: false }]);
     expect(await enrichJobCount(docId)).toBe(0);
   });
 

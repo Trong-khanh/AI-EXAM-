@@ -76,38 +76,42 @@ export async function parseDocument(
   const valid = inExamOrder(batches.flatMap((b) => b.valid));
   const quality = checkQuality(valid);
 
-  await prisma.$transaction(async (tx) => {
-    for (const [i, question] of valid.entries()) {
-      await createQuestion(tx, {
-        documentId,
-        question,
-        subjectId:
-          subjectIdByCode.get(question.subjectCode ?? "") ?? fallbackId,
-        reviewStatus: quality.flags[i].length === 0 ? "approved" : "pending",
-      });
-    }
-    for (const batch of batches) {
-      for (const item of batch.invalid) {
-        await tx.question.create({
-          data: {
-            subjectId: fallbackId,
-            documentId,
-            questionType: "short_answer",
-            stem: item.raw,
-            options: Prisma.JsonNull,
-            origin: "upload",
-            reviewStatus: "rejected",
-          },
+  await prisma.$transaction(
+    async (tx) => {
+      for (const [i, question] of valid.entries()) {
+        await createQuestion(tx, {
+          documentId,
+          question,
+          subjectId:
+            subjectIdByCode.get(question.subjectCode ?? "") ?? fallbackId,
+          reviewStatus: quality.flags[i].length === 0 ? "approved" : "pending",
         });
       }
-    }
-    // Tài liệu giữ trạng thái parsing tới khi job enrich giải xong; đề chưa giải xong thì chưa chấm được.
-    await tx.document.update({
-      where: { id: documentId },
-      data: { error: describeMissing(quality.missingNumbers) },
-    });
-    await enqueueJob(tx, "enrich", { documentId });
-  });
+      for (const batch of batches) {
+        for (const item of batch.invalid) {
+          await tx.question.create({
+            data: {
+              subjectId: fallbackId,
+              documentId,
+              questionType: "short_answer",
+              stem: item.raw,
+              options: Prisma.JsonNull,
+              origin: "upload",
+              reviewStatus: "rejected",
+            },
+          });
+        }
+      }
+      // Tài liệu giữ trạng thái parsing tới khi job enrich giải xong; đề chưa giải xong thì chưa chấm được.
+      await tx.document.update({
+        where: { id: documentId },
+        data: { error: describeMissing(quality.missingNumbers) },
+      });
+      await enqueueJob(tx, "enrich", { documentId });
+    },
+    // Đề 40+ câu là 40+ lệnh create tuần tự; quá mặc định 5 giây thì rollback và job tách câu gọi AI lại.
+    { timeout: 30_000 },
+  );
 }
 
 // AI đôi khi trả câu lệch thứ tự (câu 36 trước câu 35). Thứ tự ghi DB là thứ tự hiển thị, nên sắp các câu có số

@@ -172,15 +172,19 @@ export async function updateQuestion(
     });
 
     if (answerChanged) {
+      // Giữ đáp án in trong đề để đối chiếu; chỉ khi người dùng xoá đáp án thì đề coi như không có đáp án.
       await tx.answerKey.deleteMany({
-        where: { questionId, source: "official" },
+        where: {
+          questionId,
+          source: nextAnswer ? "user" : { in: ["user", "official"] },
+        },
       });
       if (nextAnswer) {
         await tx.answerKey.create({
           data: {
             questionId,
-            // Người dùng tự nhập đáp án: thay đáp án của đề và được tin ngay, không cần bước xác nhận.
-            source: "official",
+            // Người dùng tự nhập đáp án: được tin ngay và thắng đáp án của đề.
+            source: "user",
             verified: true,
             ...(nextType === "mcq"
               ? { correctOption: nextAnswer }
@@ -200,10 +204,10 @@ export async function updateQuestion(
       }
     }
 
-    // Người dùng đã duyệt câu thì cũng xác nhận đáp án của câu đó.
+    // Người dùng đã duyệt câu thì cũng xác nhận đáp án của câu đó; đáp án AI vẫn luôn là chưa xác nhận.
     if (patch.reviewStatus === "approved") {
       await tx.answerKey.updateMany({
-        where: { questionId },
+        where: { questionId, source: { not: "ai" } },
         data: { verified: true },
       });
     }

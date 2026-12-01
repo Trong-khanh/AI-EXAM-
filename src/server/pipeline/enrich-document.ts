@@ -17,6 +17,7 @@ import {
 } from "@/server/ai/enrich-prompt";
 import { PermanentJobError } from "@/server/jobs/errors";
 import { enqueueJob } from "@/server/jobs/queue";
+import { pickAnswerKey } from "@/server/practice/attempts";
 import { keyText, shortAnswerMatches } from "@/server/practice/grade";
 
 // Mỗi lần gọi AI giải vài câu: ít câu thì tốn nhiều lượt gọi, nhiều câu thì dễ vượt giới hạn token đầu ra.
@@ -24,6 +25,9 @@ export const ENRICH_BATCH_SIZE = 6;
 const ENRICH_TIMEOUT_MS = 180_000;
 // Gồm cả token suy luận: đo thật một lô 6 câu đọc hiểu dùng ~8.100 token (5.080 suy luận), nên 8.192 bị cắt.
 const ENRICH_MAX_TOKENS = 16_384;
+// Ghi một lô là ~30 truy vấn tuần tự; mặc định 5 giây của Prisma có thể không đủ với DB ở xa, và rollback thì
+// job thử lại sẽ gọi AI thêm một lần.
+const WRITE_TIMEOUT_MS = 30_000;
 
 export type EnrichOptions = {
   apiKey: string | undefined;
@@ -47,8 +51,7 @@ const pendingSelect = {
   answerKeys: {
     where: { source: { in: ["official", "user"] } },
     orderBy: { id: "asc" as const },
-    take: 1,
-    select: { correctOption: true, correctValue: true },
+    select: { correctOption: true, correctValue: true, source: true },
   },
 } satisfies Prisma.QuestionSelect;
 
@@ -93,9 +96,7 @@ export async function enrichDocument(
     subject: q.subject.nameVi,
     stem: q.stem,
     options: q.options as EnrichQuestion["options"],
-    officialAnswer: q.answerKeys[0]
-      ? officialText(q.questionType, q.answerKeys[0])
-      : null,
+    officialAnswer: trustedAnswer(q),
   }));
 
   const ask = options.requestCompletion ?? requestCompletion;
@@ -127,41 +128,51 @@ export async function enrichDocument(
       }
     : null;
 
-  return prisma.$transaction(async (tx) => {
-    await clearDeferredNotice(tx, documentId);
-    for (const [i, question] of batch.entries()) {
-      const item = byIndex.get(i + 1);
-      if (!item) continue;
-      const aiAnswer = normalizeAnswer(
-        question.questionType,
-        item.answer,
-        question.options as { label: string }[] | null,
+  return prisma.$transaction(
+    async (tx) => {
+      await clearDeferredNotice(tx, documentId);
+      const current = await lockCurrent(
+        tx,
+        batch.map((q) => q.id),
       );
-      await saveResult(tx, question, aiAnswer);
-      await tx.aiExplanation.createMany({
-        data: {
-          questionId: question.id,
-          model: options.model,
-          promptVersion: ENRICH_PROMPT_VERSION,
-          bodyMd: serializeExplanation(item.explanation),
-          inputTokens: share?.inputTokens ?? null,
-          outputTokens: share?.outputTokens ?? null,
-        },
-        // Job chạy lại sau khi đã ghi (worker chết trước khi đánh dấu done) không được tạo bản trùng.
-        skipDuplicates: true,
-      });
-    }
+      for (const [i, question] of batch.entries()) {
+        const item = byIndex.get(i + 1);
+        if (!item) continue;
+        // Người dùng sửa câu trong lúc chờ AI: lời giải này ứng với nội dung cũ, bỏ đi để job sau giải lại.
+        const now = current.get(question.id);
+        if (!now || snapshot(now) !== snapshot(question)) continue;
+        const aiAnswer = normalizeAnswer(
+          question.questionType,
+          item.answer,
+          question.options as { label: string }[] | null,
+        );
+        await saveResult(tx, question, aiAnswer);
+        await tx.aiExplanation.createMany({
+          data: {
+            questionId: question.id,
+            model: options.model,
+            promptVersion: ENRICH_PROMPT_VERSION,
+            bodyMd: serializeExplanation(item.explanation),
+            inputTokens: share?.inputTokens ?? null,
+            outputTokens: share?.outputTokens ?? null,
+          },
+          // Job chạy lại sau khi đã ghi (worker chết trước khi đánh dấu done) không được tạo bản trùng.
+          skipDuplicates: true,
+        });
+      }
 
-    const remaining = await tx.question.count({
-      where: pendingWhere(documentId, options.model),
-    });
-    if (remaining > 0) {
-      await enqueueEnrichOnce(tx, documentId);
-      return "more";
-    }
-    await markReady(tx, documentId);
-    return "done";
-  });
+      const remaining = await tx.question.count({
+        where: pendingWhere(documentId, options.model),
+      });
+      if (remaining > 0) {
+        await enqueueEnrichOnce(tx, documentId);
+        return "more";
+      }
+      await markReady(tx, documentId);
+      return "done";
+    },
+    { timeout: WRITE_TIMEOUT_MS },
+  );
 }
 
 type Tx = Prisma.TransactionClient;
@@ -169,11 +180,34 @@ type PendingQuestion = Prisma.QuestionGetPayload<{
   select: typeof pendingSelect;
 }>;
 
-function officialText(
+function answerText(
   type: PendingQuestion["questionType"],
   key: PendingQuestion["answerKeys"][number],
 ): string | null {
   return type === "mcq" ? key.correctOption : keyText(key);
+}
+
+// Đáp án người dùng sửa thắng đáp án in trong đề, giống lúc chấm bài.
+function trustedAnswer(question: PendingQuestion): string | null {
+  const key = pickAnswerKey(question.answerKeys);
+  return key ? answerText(question.questionType, key) : null;
+}
+
+// Khoá các câu trong lô tới hết transaction (lệnh sửa câu phải chờ) rồi đọc lại trạng thái hiện tại.
+async function lockCurrent(
+  tx: Tx,
+  ids: string[],
+): Promise<Map<string, PendingQuestion>> {
+  await tx.$queryRaw`SELECT id FROM questions WHERE id = ANY(${ids}::uuid[]) FOR UPDATE`;
+  const rows = await tx.question.findMany({
+    where: { id: { in: ids } },
+    select: pendingSelect,
+  });
+  return new Map(rows.map((row) => [row.id, row]));
+}
+
+function snapshot(question: PendingQuestion): string {
+  return JSON.stringify([question.stem, question.options, question.answerKeys]);
 }
 
 // Đề có đáp án thì giữ nguyên, AI chỉ dùng để đối chiếu; đề không có đáp án thì lưu đáp án AI để chấm.
@@ -182,10 +216,12 @@ async function saveResult(
   question: PendingQuestion,
   aiAnswer: string | null,
 ): Promise<void> {
-  const official = question.answerKeys[0];
-  if (official) {
-    const expected = officialText(question.questionType, official);
+  const trusted = pickAnswerKey(question.answerKeys);
+  if (trusted) {
+    const expected = answerText(question.questionType, trusted);
     if (
+      // Người dùng đã tự sửa đáp án thì đó là quyết định cuối cùng, AI khác ý cũng không gắn cờ lại.
+      trusted.source === "official" &&
       aiAnswer !== null &&
       expected !== null &&
       !sameAnswer(question, expected, aiAnswer)

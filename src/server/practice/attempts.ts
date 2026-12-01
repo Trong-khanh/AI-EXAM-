@@ -124,8 +124,9 @@ export type AttemptView = {
 
 type AnswerSource = "official" | "user" | "scraped" | "ai";
 
-// Đáp án in trong đề luôn thắng; người dùng tự sửa đứng sau; đáp án AI chỉ dùng khi không có nguồn nào khác.
-const SOURCE_PRIORITY: AnswerSource[] = ["official", "user", "scraped", "ai"];
+// Người dùng tự sửa thắng đáp án in trong đề (thường là sửa chỗ quét đọc nhầm); đáp án AI chỉ dùng khi không có
+// nguồn nào khác.
+const SOURCE_PRIORITY: AnswerSource[] = ["user", "official", "scraped", "ai"];
 
 const answerKeysSelect = {
   orderBy: { id: "asc" as const },
