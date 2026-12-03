@@ -18,7 +18,7 @@ Website cá nhân giúp ôn luyện thi THPT 2027:
 ### Giả định (cần xác nhận)
 
 - Dùng cho **một người dùng (cá nhân)** hoặc vài tài khoản nhỏ; không làm multi-tenant ở MVP.
-- Môn: Toán, Ngữ văn, Tiếng Anh, Vật lý, Hóa học, Sinh học, Lịch sử, Địa lý, GDCD (cấu hình được, không hard-code).
+- Môn: Ngữ văn, Tiếng Anh, Lịch sử, Địa lí (chốt 2026-12-02; danh sách nằm trong `prisma/seed-data.ts`, không hard-code). Ngữ văn thi tự luận nên chưa có danh mục chủ đề và chưa chấm được.
 - Định dạng đề 2027 chưa công bố: loại câu (trắc nghiệm 4 đáp án, đúng/sai nhiều ý, trả lời ngắn) được lưu theo `question_type` và cấu hình, không hard-code.
 - Ngôn ngữ giao diện: tiếng Việt.
 

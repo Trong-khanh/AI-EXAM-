@@ -18,7 +18,7 @@ const textKey = (text: string) => ({
 
 describe("gradeAnswer: trắc nghiệm", () => {
   it("đúng được 0,25 điểm, không phân biệt hoa thường", () => {
-    expect(gradeAnswer("mcq", "ENG", mcqKey("B"), { option: "b" })).toEqual({
+    expect(gradeAnswer("mcq", mcqKey("B"), { option: "b" })).toEqual({
       isCorrect: true,
       points: 0.25,
       maxPoints: 0.25,
@@ -26,7 +26,7 @@ describe("gradeAnswer: trắc nghiệm", () => {
   });
 
   it("sai được 0 điểm", () => {
-    expect(gradeAnswer("mcq", "ENG", mcqKey("B"), { option: "C" })).toEqual({
+    expect(gradeAnswer("mcq", mcqKey("B"), { option: "C" })).toEqual({
       isCorrect: false,
       points: 0,
       maxPoints: 0.25,
@@ -34,20 +34,18 @@ describe("gradeAnswer: trắc nghiệm", () => {
   });
 
   it("bỏ trống là sai, 0 điểm", () => {
-    expect(gradeAnswer("mcq", "ENG", mcqKey("B"), null).isCorrect).toBe(false);
-    expect(gradeAnswer("mcq", "ENG", mcqKey("B"), { option: " " }).points).toBe(
-      0,
-    );
+    expect(gradeAnswer("mcq", mcqKey("B"), null).isCorrect).toBe(false);
+    expect(gradeAnswer("mcq", mcqKey("B"), { option: " " }).points).toBe(0);
   });
 
   it("chưa có đáp án thì không chấm, 0 điểm, vẫn tính điểm tối đa", () => {
-    expect(gradeAnswer("mcq", "ENG", null, { option: "A" })).toEqual({
+    expect(gradeAnswer("mcq", null, { option: "A" })).toEqual({
       isCorrect: null,
       points: 0,
       maxPoints: 0.25,
     });
     expect(
-      gradeAnswer("mcq", "ENG", mcqKey(""), { option: "A" }).isCorrect,
+      gradeAnswer("mcq", mcqKey(""), { option: "A" }).isCorrect,
     ).toBeNull();
   });
 });
@@ -62,7 +60,7 @@ describe("gradeAnswer: đúng/sai 4 ý", () => {
     [[true, true, false, true], 0.1, false],
     [[false, true, false, true], 0, false],
   ])("trả lời %j được %d điểm", (items, points, isCorrect) => {
-    expect(gradeAnswer("true_false_group", "PHY", key, { items })).toEqual({
+    expect(gradeAnswer("true_false_group", key, { items })).toEqual({
       isCorrect,
       points,
       maxPoints: 1,
@@ -70,11 +68,11 @@ describe("gradeAnswer: đúng/sai 4 ý", () => {
   });
 
   it("ý bỏ trống không được tính là đúng", () => {
-    const result = gradeAnswer("true_false_group", "PHY", key, {
+    const result = gradeAnswer("true_false_group", key, {
       items: [true, null, null, null],
     });
     expect(result.points).toBe(0.1);
-    expect(gradeAnswer("true_false_group", "PHY", key, null)).toEqual({
+    expect(gradeAnswer("true_false_group", key, null)).toEqual({
       isCorrect: false,
       points: 0,
       maxPoints: 1,
@@ -83,7 +81,7 @@ describe("gradeAnswer: đúng/sai 4 ý", () => {
 
   it("đáp án không đọc được thì không chấm", () => {
     expect(
-      gradeAnswer("true_false_group", "PHY", textKey("xem lời giải"), {
+      gradeAnswer("true_false_group", textKey("xem lời giải"), {
         items: [true, true, true, true],
       }).isCorrect,
     ).toBeNull();
@@ -119,27 +117,27 @@ describe("parseTrueFalseKey", () => {
 });
 
 describe("gradeAnswer: trả lời ngắn", () => {
-  it("Toán được 0,5 điểm, môn khác 0,25 điểm", () => {
-    expect(maxPointsFor("short_answer", "MATH")).toBe(0.5);
-    expect(maxPointsFor("short_answer", "CHE")).toBe(0.25);
+  it("đúng được 0,25 điểm", () => {
+    expect(maxPointsFor("short_answer")).toBe(0.25);
     expect(
-      gradeAnswer("short_answer", "MATH", textKey("0,5"), { text: "0.5" }),
-    ).toEqual({ isCorrect: true, points: 0.5, maxPoints: 0.5 });
+      gradeAnswer("short_answer", textKey("0,5"), { text: "0.5" }),
+    ).toEqual({ isCorrect: true, points: 0.25, maxPoints: 0.25 });
   });
 
   it("bỏ trống là sai", () => {
-    expect(
-      gradeAnswer("short_answer", "MATH", textKey("12"), { text: "  " }),
-    ).toEqual({ isCorrect: false, points: 0, maxPoints: 0.5 });
-    expect(
-      gradeAnswer("short_answer", "MATH", textKey("12"), null).isCorrect,
-    ).toBe(false);
+    expect(gradeAnswer("short_answer", textKey("12"), { text: "  " })).toEqual({
+      isCorrect: false,
+      points: 0,
+      maxPoints: 0.25,
+    });
+    expect(gradeAnswer("short_answer", textKey("12"), null).isCorrect).toBe(
+      false,
+    );
   });
 
   it("chưa có đáp án thì không chấm", () => {
     expect(
-      gradeAnswer("short_answer", "MATH", textKey(" "), { text: "12" })
-        .isCorrect,
+      gradeAnswer("short_answer", textKey(" "), { text: "12" }).isCorrect,
     ).toBeNull();
   });
 });
@@ -182,7 +180,7 @@ describe("scoreAttempt", () => {
 
   it("đề tiếng Anh 40 câu đúng hết được 10", () => {
     const results = Array.from({ length: 40 }, () =>
-      gradeAnswer("mcq", "ENG", mcqKey("A"), { option: "A" }),
+      gradeAnswer("mcq", mcqKey("A"), { option: "A" }),
     );
     expect(scoreAttempt(results)).toMatchObject({
       points: 10,

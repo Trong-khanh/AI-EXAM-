@@ -18,6 +18,42 @@ describe("dữ liệu seed", () => {
     }
   });
 
+  it("mã chủ đề không trùng trong cùng môn", () => {
+    const keys = topics.map((t) => `${t.subjectCode}:${t.code}`);
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it("chủ đề cha đứng trước chủ đề con, để seed lấy được id cha", () => {
+    const seen = new Set<string>();
+    for (const topic of topics) {
+      if (topic.parentCode) {
+        expect(
+          seen.has(`${topic.subjectCode}:${topic.parentCode}`),
+          topic.code,
+        ).toBe(true);
+        expect(topic.code.startsWith(`${topic.parentCode}.`), topic.code).toBe(
+          true,
+        );
+      }
+      seen.add(`${topic.subjectCode}:${topic.code}`);
+    }
+  });
+
+  it("Anh, Sử, Địa có cây Lớp → Phần → Chủ đề, lá luôn ở tầng 3", () => {
+    for (const subjectCode of ["ENG", "HIS", "GEO"]) {
+      const own = topics.filter((t) => t.subjectCode === subjectCode);
+      const parents = new Set(own.map((t) => t.parentCode));
+      const leaves = own.filter((t) => !parents.has(t.code));
+      expect(leaves.length, subjectCode).toBeGreaterThan(10);
+      for (const t of leaves) {
+        expect(t.code.split(".").length, t.code).toBe(3);
+      }
+      for (const t of own.filter((t) => !t.parentCode)) {
+        expect(t.code, subjectCode).toMatch(/^(L10|L11|L12|CHUNG)$/);
+      }
+    }
+  });
+
   it("mỗi chủ đề thuộc một môn đã khai báo", () => {
     const codes = new Set(subjects.map((s) => s.code));
     for (const topic of topics) {

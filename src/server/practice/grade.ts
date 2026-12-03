@@ -15,18 +15,17 @@ export type GradeResult = {
 };
 
 // Thang điểm theo cấu trúc đề THPT từ 2025: trắc nghiệm 0,25; đúng/sai 4 ý tối đa 1 điểm;
-// trả lời ngắn 0,5 với Toán và 0,25 với các môn khác. Đề 2027 chưa công bố nên gom về một chỗ để dễ đổi.
+// trả lời ngắn 0,25 (Toán được 0,5 nhưng app không ôn Toán). Đề 2027 chưa công bố nên gom về một chỗ để dễ đổi.
 const MCQ_POINTS = 0.25;
 const TRUE_FALSE_ITEMS = 4;
 // Điểm theo số ý đúng: 1 ý 0,1; 2 ý 0,25; 3 ý 0,5; 4 ý 1.
 const TRUE_FALSE_POINTS = [0, 0.1, 0.25, 0.5, 1];
-const SHORT_ANSWER_POINTS: Record<string, number> = { MATH: 0.5 };
-const DEFAULT_SHORT_ANSWER_POINTS = 0.25;
+const SHORT_ANSWER_POINTS = 0.25;
 
-export function maxPointsFor(type: QuestionType, subjectCode: string): number {
+export function maxPointsFor(type: QuestionType): number {
   if (type === "mcq") return MCQ_POINTS;
   if (type === "true_false_group") return TRUE_FALSE_POINTS[TRUE_FALSE_ITEMS];
-  return SHORT_ANSWER_POINTS[subjectCode] ?? DEFAULT_SHORT_ANSWER_POINTS;
+  return SHORT_ANSWER_POINTS;
 }
 
 export function keyText(key: AnswerKeyValue): string | null {
@@ -75,11 +74,10 @@ export function shortAnswerMatches(expected: string, given: string): boolean {
 // Câu không có đáp án dùng được hoặc bỏ trống đều được 0 điểm nhưng vẫn tính vào điểm tối đa, như khi thi thật.
 export function gradeAnswer(
   type: QuestionType,
-  subjectCode: string,
   key: AnswerKeyValue | null,
   answer: UserAnswer | null,
 ): GradeResult {
-  const maxPoints = maxPointsFor(type, subjectCode);
+  const maxPoints = maxPointsFor(type);
   const ungraded: GradeResult = { isCorrect: null, points: 0, maxPoints };
   if (!key) return ungraded;
 

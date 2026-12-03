@@ -155,7 +155,6 @@ const answerRowSelect = {
       options: true,
       topicId: true,
       reviewStatus: true,
-      subject: { select: { code: true } },
       answerKeys: answerKeysSelect,
       explanations: {
         where: { promptVersion: ENRICH_PROMPT_VERSION },
@@ -178,7 +177,7 @@ function gradeRow(row: AnswerRow) {
   return {
     answer,
     key,
-    grade: gradeAnswer(type, row.question.subject.code, key, answer),
+    grade: gradeAnswer(type, key, answer),
   };
 }
 
