@@ -12,7 +12,7 @@ export default function DocumentsPage() {
         <div>
           <h1 className="text-2xl font-semibold">Tài liệu</h1>
           <p className="mt-1 text-sm text-muted">
-            Tải đề lên, duyệt câu hỏi rồi luyện tập.
+            Tải đề lên, AI tách câu và giải sẵn, rồi làm bài ngay.
           </p>
         </div>
         <UploadForm />

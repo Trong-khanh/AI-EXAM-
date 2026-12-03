@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import type { UserAnswer } from "@/server/practice/answer-schema";
+import { QuestionStem } from "@/components/QuestionStem";
 import { alert, badge, button, card, input, label } from "@/components/ui";
 import type { QuestionType } from "@/server/practice/grade";
 
@@ -230,9 +231,7 @@ export function PracticeRunner({
         <span className={`${badge.neutral} self-start`}>
           {TYPE_LABEL[question.type]}
         </span>
-        <p className="text-base leading-relaxed whitespace-pre-wrap">
-          {question.stem}
-        </p>
+        <QuestionStem key={question.questionId} stem={question.stem} />
 
         {question.type === "mcq" && (
           <fieldset className="flex flex-col gap-2" disabled={busy}>

@@ -52,11 +52,19 @@ export async function readPdfText(data: Buffer): Promise<PdfPageText[]> {
     for (let pageNo = 1; pageNo <= doc.numPages; pageNo++) {
       const page = await doc.getPage(pageNo);
       const content = await page.getTextContent();
-      const text = content.items
-        .map((item) => ("str" in item ? item.str : ""))
-        .join(" ")
-        .replace(/\s+/g, " ")
-        .trim();
+      // pdf.js tự chèn item " " giữa các từ nên nối bằng chuỗi rỗng (như text layer của pdf.js);
+      // nối bằng " " sẽ tách cả chỉ số trên như "31st" thành "31 st".
+      const raw = content.items
+        .map((item) =>
+          "str" in item ? item.str + (item.hasEOL ? "\n" : "") : "",
+        )
+        .join("");
+      // Giữ xuống dòng để mốc "Question N" và nhãn "A." vẫn nằm đầu dòng như bản DOCX.
+      const text = raw
+        .split("\n")
+        .map((line) => line.replace(/\s+/g, " ").trim())
+        .filter((line) => line.length > 0)
+        .join("\n");
       pages.push({ pageNo, text });
       page.cleanup();
     }

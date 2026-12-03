@@ -8,8 +8,19 @@ const MAX_ATTEMPTS = 3;
 
 const completionSchema = z.object({
   choices: z
-    .array(z.object({ message: z.object({ content: z.string().nullable() }) }))
+    .array(
+      z.object({
+        message: z.object({ content: z.string().nullable() }),
+        finish_reason: z.string().nullable().optional(),
+      }),
+    )
     .min(1),
+  usage: z
+    .object({
+      prompt_tokens: z.number().int().nonnegative(),
+      completion_tokens: z.number().int().nonnegative(),
+    })
+    .optional(),
 });
 
 export type DeepSeekRequest = {
@@ -19,35 +30,51 @@ export type DeepSeekRequest = {
   user: string;
   fetchImpl?: typeof fetch;
   retryDelayMs?: number;
+  // Bật suy luận cho việc cần giải bài; tách câu chỉ là trích xuất nên để tắt cho nhanh và rẻ.
+  thinking?: boolean;
+  timeoutMs?: number;
+  maxAttempts?: number;
+  maxTokens?: number;
 };
+
+export type TokenUsage = { inputTokens: number; outputTokens: number };
+export type JsonCompletion = { data: unknown; usage: TokenUsage | null };
 
 class TransientError extends Error {}
 
 // Gọi chat completion và trả về JSON đã parse (chưa validate schema nghiệp vụ).
 // Lỗi mạng, 429, 5xx và JSON hỏng được thử lại; lỗi cấu hình (401, 400) thì dừng ngay.
 export async function requestJson(req: DeepSeekRequest): Promise<unknown> {
+  return (await requestCompletion(req)).data;
+}
+
+// Như requestJson nhưng trả kèm số token đã dùng, để lưu chi phí theo từng lời giải.
+export async function requestCompletion(
+  req: DeepSeekRequest,
+): Promise<JsonCompletion> {
   const fetchImpl = req.fetchImpl ?? fetch;
+  const maxAttempts = req.maxAttempts ?? MAX_ATTEMPTS;
   let lastError: unknown;
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
       return await requestOnce(req, fetchImpl);
     } catch (err) {
       if (!(err instanceof TransientError)) throw err;
       lastError = err;
-      if (attempt < MAX_ATTEMPTS) {
+      if (attempt < maxAttempts) {
         await sleep((req.retryDelayMs ?? 2000) * attempt);
       }
     }
   }
   throw new Error(
-    `DeepSeek vẫn lỗi sau ${MAX_ATTEMPTS} lần thử: ${String(lastError)}`,
+    `DeepSeek vẫn lỗi sau ${maxAttempts} lần thử: ${String(lastError)}`,
   );
 }
 
 async function requestOnce(
   req: DeepSeekRequest,
   fetchImpl: typeof fetch,
-): Promise<unknown> {
+): Promise<JsonCompletion> {
   let response: Response;
   try {
     response = await fetchImpl(ENDPOINT, {
@@ -63,13 +90,13 @@ async function requestOnce(
           { role: "user", content: req.user },
         ],
         response_format: { type: "json_object" },
-        // Tắt thinking: tác vụ tách câu chỉ cần trích xuất, chậm và đắt hơn không đem lại lợi ích.
-        thinking: { type: "disabled" },
-        temperature: 0,
-        max_tokens: 8192,
+        thinking: { type: req.thinking ? "enabled" : "disabled" },
+        // Chế độ suy luận tự chọn cách lấy mẫu, nên chỉ đặt temperature khi tắt thinking.
+        ...(req.thinking ? {} : { temperature: 0 }),
+        max_tokens: req.maxTokens ?? 8192,
         stream: false,
       }),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(req.timeoutMs ?? TIMEOUT_MS),
     });
   } catch (err) {
     throw new TransientError(`lỗi mạng: ${(err as Error).name}`);
@@ -92,15 +119,60 @@ async function requestOnce(
   if (!body.success) {
     throw new TransientError("response không đúng cấu trúc");
   }
+  // Bị cắt vì hết max_tokens thì gọi lại y hệt cũng bị cắt: dừng ngay thay vì tốn thêm tiền.
+  if (body.data.choices[0].finish_reason === "length") {
+    throw new PermanentJobError(
+      "Câu trả lời của AI bị cắt vì vượt giới hạn token; cần giảm số câu mỗi lần gọi.",
+    );
+  }
   const content = body.data.choices[0].message.content;
   if (!content || content.trim() === "") {
     throw new TransientError("response rỗng");
   }
-  try {
-    return JSON.parse(content);
-  } catch {
-    throw new TransientError("nội dung không phải JSON");
+  const usage = body.data.usage
+    ? {
+        inputTokens: body.data.usage.prompt_tokens,
+        outputTokens: body.data.usage.completion_tokens,
+      }
+    : null;
+  const data = parseJsonContent(content);
+  if (data === undefined) {
+    // Kèm vị trí lỗi và đoạn quanh đó để chẩn đoán; nội dung là đề thi và lời giải, không chứa secret.
+    throw new TransientError(
+      `nội dung không phải JSON (${content.length} ký tự): ${describeJsonError(content)}`,
+    );
   }
+  return { data, usage };
+}
+
+function describeJsonError(content: string): string {
+  try {
+    JSON.parse(content);
+    return "";
+  } catch (err) {
+    const message = (err as Error).message;
+    const at = Number(/position (\d+)/.exec(message)?.[1] ?? NaN);
+    const near = Number.isNaN(at)
+      ? content.slice(-80)
+      : content.slice(Math.max(0, at - 60), at + 20);
+    return `${message} | gần: ${JSON.stringify(near)}`;
+  }
+}
+
+// JSON mode thỉnh thoảng vẫn trả kèm khối ```json hoặc chữ thừa quanh object: thử lấy phần từ { đầu tới } cuối.
+export function parseJsonContent(content: string): unknown {
+  for (const candidate of [
+    content,
+    content.slice(content.indexOf("{"), content.lastIndexOf("}") + 1),
+  ]) {
+    if (candidate.trim() === "") continue;
+    try {
+      return JSON.parse(candidate);
+    } catch {
+      // Thử ứng viên tiếp theo; hết ứng viên thì trả undefined để báo lỗi tạm thời.
+    }
+  }
+  return undefined;
 }
 
 function sleep(ms: number): Promise<void> {

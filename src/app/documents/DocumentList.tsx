@@ -57,7 +57,13 @@ export async function DocumentList() {
                     {status.label}
                   </span>
                   {doc.error && (
-                    <p className="mt-1 text-xs text-red-700 dark:text-red-400">
+                    <p
+                      className={`mt-1 text-xs whitespace-pre-line ${
+                        doc.status === "failed"
+                          ? "text-red-700 dark:text-red-400"
+                          : "text-amber-800 dark:text-amber-300"
+                      }`}
+                    >
                       {doc.error}
                     </p>
                   )}

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { StartPracticeButton } from "@/app/practice/StartPracticeButton";
+import { QuestionStem } from "@/components/QuestionStem";
 import {
   alert,
   badge,
@@ -19,9 +20,9 @@ type Status = ReviewQuestion["reviewStatus"];
 type Filter = "all" | Status;
 
 const REVIEW: Record<Status, { label: string; tone: Tone }> = {
-  pending: { label: "Chờ duyệt", tone: "warning" },
-  approved: { label: "Đã duyệt", tone: "success" },
-  rejected: { label: "Đã từ chối", tone: "danger" },
+  pending: { label: "Cần xem lại", tone: "warning" },
+  approved: { label: "Trong đề", tone: "success" },
+  rejected: { label: "Đã loại", tone: "danger" },
 };
 
 const TYPE_LABEL: Record<ReviewQuestion["questionType"], string> = {
@@ -32,18 +33,23 @@ const TYPE_LABEL: Record<ReviewQuestion["questionType"], string> = {
 
 const FILTERS: { value: Filter; label: string }[] = [
   { value: "all", label: "Tất cả" },
-  { value: "pending", label: "Chờ duyệt" },
-  { value: "approved", label: "Đã duyệt" },
-  { value: "rejected", label: "Từ chối" },
+  { value: "pending", label: "Cần xem lại" },
+  { value: "approved", label: "Trong đề" },
+  { value: "rejected", label: "Đã loại" },
 ];
 
 export function ReviewList({
   documentId,
+  ready,
   initial,
+  flags,
   subjects,
 }: {
   documentId: string;
+  // Đề chỉ làm được khi AI đã giải xong.
+  ready: boolean;
   initial: ReviewQuestion[];
+  flags: Record<string, string[]>;
   subjects: Subject[];
 }) {
   const [questions, setQuestions] = useState(initial);
@@ -64,41 +70,31 @@ export function ReviewList({
     .filter(
       ({ question }) => filter === "all" || question.reviewStatus === filter,
     );
-  const progress = Math.round(
-    ((counts.approved + counts.rejected) / Math.max(1, counts.all)) * 100,
-  );
+  const inExam = counts.all - counts.rejected;
 
   return (
     <div className="flex flex-col gap-4">
       <section className={`${card} flex flex-col gap-3 p-4`}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <p className="text-sm text-muted">Đã duyệt</p>
-            <p className="text-2xl font-semibold">
-              {counts.approved}
-              <span className="text-base font-normal text-muted">
-                {" "}
-                / {counts.all} câu
-              </span>
-            </p>
+            <p className="text-sm text-muted">Số câu trong đề</p>
+            <p className="text-2xl font-semibold">{inExam} câu</p>
           </div>
-          {counts.approved > 0 && (
-            <StartPracticeButton documentId={documentId} label="Luyện đề này" />
+          {ready && inExam > 0 && (
+            <StartPracticeButton documentId={documentId} label="Làm đề này" />
           )}
         </div>
-        <div
-          className="h-2 overflow-hidden rounded-full bg-subtle"
-          role="progressbar"
-          aria-valuenow={progress}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-label="Tiến độ duyệt"
-        >
-          <div
-            className="h-full rounded-full bg-emerald-600 transition-[width]"
-            style={{ width: `${progress}%` }}
-          />
-        </div>
+        {counts.pending > 0 && (
+          <p className="text-sm text-muted">
+            {counts.pending} câu có thể bị đọc sai khi quét. Các câu này vẫn nằm
+            trong đề; bạn có thể xem và sửa ở mục &quot;Cần xem lại&quot;.
+          </p>
+        )}
+        {!ready && (
+          <p className="text-sm text-muted">
+            AI đang giải đề và viết lời giải. Đề sẽ làm được khi xử lý xong.
+          </p>
+        )}
       </section>
 
       <div
@@ -136,6 +132,7 @@ export function ReviewList({
               key={question.id}
               index={number}
               question={question}
+              flags={flags[question.id] ?? []}
               subjects={subjects}
               onSaved={replace}
             />
@@ -155,11 +152,13 @@ const STATUS_BORDER: Record<Status, string> = {
 function QuestionCard({
   index,
   question,
+  flags,
   subjects,
   onSaved,
 }: {
   index: number;
   question: ReviewQuestion;
+  flags: string[];
   subjects: Subject[];
   onSaved: (q: ReviewQuestion) => void;
 }) {
@@ -243,10 +242,24 @@ function QuestionCard({
           {TYPE_LABEL[question.questionType]}
         </span>
         {subjectName && <span className={badge.neutral}>{subjectName}</span>}
-        {question.answer && !question.answer.verified && (
-          <span className={badge.warning}>Đáp án chưa xác nhận</span>
+        {question.answer?.source === "ai" && (
+          <span className={badge.info}>Đáp án do AI giải</span>
         )}
       </div>
+
+      {question.reviewStatus === "pending" && (
+        <ul className="flex flex-col gap-1 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950/60 dark:text-amber-300">
+          {(flags.length > 0
+            ? flags
+            : [
+                // Lý do lúc gắn cờ không được lưu (không có cột trong schema), nên chỉ nêu các khả năng.
+                "Câu này có thể bị đọc sai khi quét, hoặc AI giải ra khác đáp án của đề / chưa giải được.",
+              ]
+          ).map((reason) => (
+            <li key={reason}>{reason}</li>
+          ))}
+        </ul>
+      )}
 
       {editing ? (
         <div className="flex flex-col gap-3">
@@ -307,7 +320,7 @@ function QuestionCard({
         </div>
       ) : (
         <div className="flex flex-col gap-3">
-          <p className="whitespace-pre-wrap leading-relaxed">{question.stem}</p>
+          <QuestionStem stem={question.stem} passageOpen={false} />
           {question.options && (
             <ul className="flex flex-col gap-1.5">
               {question.options.map((o) => {
@@ -371,14 +384,14 @@ function QuestionCard({
           </>
         ) : (
           <>
-            {question.reviewStatus !== "approved" && (
+            {question.reviewStatus === "pending" && (
               <button
                 type="button"
                 onClick={() => save("approved")}
                 disabled={busy}
                 className={button.primary}
               >
-                {busy ? "Đang lưu..." : "Duyệt"}
+                {busy ? "Đang lưu..." : "Câu này đúng"}
               </button>
             )}
             <button
@@ -389,24 +402,23 @@ function QuestionCard({
             >
               Sửa
             </button>
-            {question.reviewStatus === "pending" && (
+            {question.reviewStatus === "rejected" ? (
+              <button
+                type="button"
+                onClick={() => save("approved")}
+                disabled={busy}
+                className={`${button.ghost} ml-auto`}
+              >
+                Đưa lại vào đề
+              </button>
+            ) : (
               <button
                 type="button"
                 onClick={() => save("rejected")}
                 disabled={busy}
                 className={`${button.danger} ml-auto`}
               >
-                Từ chối
-              </button>
-            )}
-            {question.reviewStatus !== "pending" && (
-              <button
-                type="button"
-                onClick={() => save("pending")}
-                disabled={busy}
-                className={`${button.ghost} ml-auto`}
-              >
-                Hoàn tác
+                Loại khỏi đề
               </button>
             )}
           </>

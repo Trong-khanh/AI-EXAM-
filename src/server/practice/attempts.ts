@@ -10,6 +10,11 @@ import {
   type GradeResult,
   type QuestionType,
 } from "./grade";
+import {
+  ENRICH_PROMPT_VERSION,
+  readExplanation,
+  type Explanation,
+} from "@/server/ai/enrich-prompt";
 import { z } from "zod";
 
 export class NotFoundError extends Error {}
@@ -40,15 +45,21 @@ export const saveAnswerSchema = z.object({
 
 export type SaveAnswerInput = z.infer<typeof saveAnswerSchema>;
 
-// Chỉ câu đã duyệt mới vào lượt làm bài; câu thuộc tài liệu của chính người dùng.
+// Câu vào đề: thuộc tài liệu của chính người dùng, tài liệu đã xử lý xong (đã có đáp án và lời giải),
+// và không bị loại. Câu bị gắn cờ "cần xem lại" (pending) vẫn được làm.
+export const PRACTICE_QUESTION_WHERE = (userId: string) =>
+  ({
+    reviewStatus: { not: "rejected" },
+    document: { userId, status: "ready" },
+  }) satisfies Prisma.QuestionWhereInput;
+
 export async function createAttempt(
   userId: string,
   input: CreateAttemptInput,
 ): Promise<{ id: string }> {
   const questions = await prisma.question.findMany({
     where: {
-      reviewStatus: "approved",
-      document: { userId },
+      ...PRACTICE_QUESTION_WHERE(userId),
       ...(input.documentId && { documentId: input.documentId }),
       ...(input.subjectId && { subjectId: input.subjectId }),
     },
@@ -56,7 +67,9 @@ export async function createAttempt(
     select: { id: true, subjectId: true, topicId: true },
   });
   if (questions.length === 0) {
-    throw new InvalidAttemptError("Chưa có câu hỏi đã duyệt để luyện.");
+    throw new InvalidAttemptError(
+      "Chưa có câu hỏi để luyện. Đề có thể vẫn đang được xử lý.",
+    );
   }
 
   const subjectIds = new Set(questions.map((q) => q.subjectId));
@@ -94,6 +107,10 @@ export type AttemptQuestion = {
     points: number;
     maxPoints: number;
     correctAnswer: string | null;
+    // Đáp án do AI giải (đề không có đáp án) thì giao diện phải ghi rõ.
+    answerSource: AnswerSource | null;
+    flagged: boolean;
+    explanation: Explanation | null;
   } | null;
 };
 
@@ -105,13 +122,26 @@ export type AttemptView = {
   score: AttemptScore | null;
 };
 
-const verifiedKey = {
-  where: { verified: true },
-  // Thứ tự enum đặt official trước, để đáp án chính thức luôn thắng đáp án nguồn khác.
-  orderBy: [{ source: "asc" as const }, { id: "asc" as const }],
-  take: 1,
-  select: { correctOption: true, correctValue: true },
+type AnswerSource = "official" | "user" | "scraped" | "ai";
+
+// Người dùng tự sửa thắng đáp án in trong đề (thường là sửa chỗ quét đọc nhầm); đáp án AI chỉ dùng khi không có
+// nguồn nào khác.
+const SOURCE_PRIORITY: AnswerSource[] = ["user", "official", "scraped", "ai"];
+
+const answerKeysSelect = {
+  orderBy: { id: "asc" as const },
+  select: { correctOption: true, correctValue: true, source: true },
 } satisfies Prisma.Question$answerKeysArgs;
+
+export function pickAnswerKey<T extends { source: AnswerSource }>(
+  keys: T[],
+): T | null {
+  for (const source of SOURCE_PRIORITY) {
+    const key = keys.find((k) => k.source === source);
+    if (key) return key;
+  }
+  return null;
+}
 
 const answerRowSelect = {
   questionId: true,
@@ -124,8 +154,15 @@ const answerRowSelect = {
       stem: true,
       options: true,
       topicId: true,
+      reviewStatus: true,
       subject: { select: { code: true } },
-      answerKeys: verifiedKey,
+      answerKeys: answerKeysSelect,
+      explanations: {
+        where: { promptVersion: ENRICH_PROMPT_VERSION },
+        orderBy: { createdAt: "desc" as const },
+        take: 1,
+        select: { bodyMd: true },
+      },
     },
   },
 } satisfies Prisma.AttemptAnswerSelect;
@@ -136,7 +173,7 @@ type AnswerRow = Prisma.AttemptAnswerGetPayload<{
 
 function gradeRow(row: AnswerRow) {
   const type = row.question.questionType;
-  const key: AnswerKeyValue | null = row.question.answerKeys[0] ?? null;
+  const key = pickAnswerKey(row.question.answerKeys);
   const answer = readUserAnswer(type, row.userAnswer);
   return {
     answer,
@@ -209,6 +246,11 @@ export async function loadAttempt(
         ? {
             ...grade,
             correctAnswer: displayKey(row.question.questionType, key),
+            answerSource: key?.source ?? null,
+            flagged: row.question.reviewStatus === "pending",
+            explanation: row.question.explanations[0]
+              ? readExplanation(row.question.explanations[0].bodyMd)
+              : null,
           }
         : null,
     })),
@@ -366,7 +408,7 @@ export async function listPracticeSubjects(
 ): Promise<{ id: number; nameVi: string; count: number }[]> {
   const groups = await prisma.question.groupBy({
     by: ["subjectId"],
-    where: { reviewStatus: "approved", document: { userId } },
+    where: PRACTICE_QUESTION_WHERE(userId),
     _count: { _all: true },
   });
   if (groups.length === 0) return [];

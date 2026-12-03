@@ -15,7 +15,7 @@ export default function PracticePage() {
         <div>
           <h1 className="text-2xl font-semibold">Luyện thi</h1>
           <p className="mt-1 text-sm text-muted">
-            Làm bài từ các câu đã duyệt và xem lại kết quả.
+            Làm đề đã tải lên và xem lại lời giải.
           </p>
         </div>
         <Suspense fallback={<p className="text-sm text-muted">Đang tải...</p>}>
@@ -52,9 +52,9 @@ async function PracticeContent() {
         <h2 className="text-sm font-semibold text-muted">Luyện theo môn</h2>
         {subjects.length === 0 ? (
           <div className={`${card} p-6 text-center`}>
-            <p className="font-medium">Chưa có câu hỏi đã duyệt</p>
+            <p className="font-medium">Chưa có đề nào sẵn sàng</p>
             <p className="mt-1 text-sm text-muted">
-              Mở một tài liệu và duyệt câu hỏi trước khi luyện.
+              Tải đề lên ở trang Tài liệu; đề làm được khi AI xử lý xong.
             </p>
             <Link
               href="/documents"
@@ -72,7 +72,7 @@ async function PracticeContent() {
               >
                 <div>
                   <p className="font-medium">{s.nameVi}</p>
-                  <p className="text-sm text-muted">{s.count} câu đã duyệt</p>
+                  <p className="text-sm text-muted">{s.count} câu</p>
                 </div>
                 <StartPracticeButton subjectId={s.id} label="Bắt đầu" />
               </li>

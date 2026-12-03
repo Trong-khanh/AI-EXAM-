@@ -12,6 +12,22 @@ describe("readPdfText", () => {
     expect(pages[1].text).toBe("");
     expect(pages[2].text).toContain("Question three");
   });
+
+  it("giữ xuống dòng giữa các dòng và chỉ gộp khoảng trắng trong từng dòng", async () => {
+    const pages = await readPdfText(
+      buildPdf([
+        [
+          "Question 4.   Which  is correct?",
+          "A. As soon as",
+          "B. When",
+          "Question 5. Next one",
+        ],
+      ]),
+    );
+    expect(pages[0].text).toBe(
+      "Question 4. Which is correct?\nA. As soon as\nB. When\nQuestion 5. Next one",
+    );
+  });
 });
 
 describe("renderPdfPage", () => {

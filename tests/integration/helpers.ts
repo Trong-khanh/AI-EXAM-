@@ -16,7 +16,10 @@ export async function createTestUser(): Promise<string> {
 
 export async function createTestDocument(
   userId: string,
-  overrides: { sha256?: string; status?: "uploaded" | "parsing" } = {},
+  overrides: {
+    sha256?: string;
+    status?: "uploaded" | "parsing" | "ready";
+  } = {},
 ): Promise<string> {
   const doc = await prisma.document.create({
     data: {

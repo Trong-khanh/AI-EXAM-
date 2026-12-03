@@ -17,9 +17,9 @@ import {
 } from "./helpers";
 
 type Seed = {
-  reviewStatus?: "approved" | "pending";
+  reviewStatus?: "approved" | "pending" | "rejected";
   answer?: string | null;
-  verified?: boolean;
+  source?: "official" | "ai";
 };
 
 async function createMcq(docId: string, seed: Seed = {}) {
@@ -39,9 +39,9 @@ async function createMcq(docId: string, seed: Seed = {}) {
       ...(answer !== null && {
         answerKeys: {
           create: {
-            source: "official",
+            source: seed.source ?? "official",
             correctOption: answer,
-            verified: seed.verified ?? true,
+            verified: (seed.source ?? "official") === "official",
           },
         },
       }),
@@ -72,12 +72,12 @@ async function createTrueFalse(docId: string) {
 }
 
 describe("luyện thi trên DB thật", () => {
-  it("chỉ đưa câu đã duyệt vào lượt, giữ thứ tự câu", async () => {
+  it("câu bị loại không vào lượt, câu cần xem lại vẫn vào; giữ thứ tự câu", async () => {
     const user = await createTestUser();
-    const docId = await createTestDocument(user);
+    const docId = await createTestDocument(user, { status: "ready" });
     const q1 = await createMcq(docId);
-    await createMcq(docId, { reviewStatus: "pending" });
-    const q3 = await createMcq(docId);
+    await createMcq(docId, { reviewStatus: "rejected" });
+    const q3 = await createMcq(docId, { reviewStatus: "pending" });
 
     const attempt = await createAttempt(user, { documentId: docId });
     const view = await loadAttempt(user, attempt.id);
@@ -87,19 +87,25 @@ describe("luyện thi trên DB thật", () => {
     expect(view?.score).toBeNull();
   });
 
-  it("không có câu đã duyệt thì không tạo được lượt", async () => {
+  it("đề chưa xử lý xong hoặc chỉ còn câu bị loại thì không tạo được lượt", async () => {
     const user = await createTestUser();
-    const docId = await createTestDocument(user);
-    await createMcq(docId, { reviewStatus: "pending" });
+    const processing = await createTestDocument(user, { status: "parsing" });
+    await createMcq(processing);
     await expect(
-      createAttempt(user, { documentId: docId }),
+      createAttempt(user, { documentId: processing }),
+    ).rejects.toBeInstanceOf(InvalidAttemptError);
+
+    const allRejected = await createTestDocument(user, { status: "ready" });
+    await createMcq(allRejected, { reviewStatus: "rejected" });
+    await expect(
+      createAttempt(user, { documentId: allRejected }),
     ).rejects.toBeInstanceOf(InvalidAttemptError);
   });
 
   it("không dùng được câu của người khác", async () => {
     const owner = await createTestUser();
     const other = await createTestUser();
-    const docId = await createTestDocument(owner);
+    const docId = await createTestDocument(owner, { status: "ready" });
     await createMcq(docId);
     await expect(
       createAttempt(other, { documentId: docId }),
@@ -114,7 +120,7 @@ describe("luyện thi trên DB thật", () => {
 
   it("lưu, nộp, chấm theo thang điểm thật; câu bỏ trống và câu chưa có đáp án được 0 điểm", async () => {
     const user = await createTestUser();
-    const docId = await createTestDocument(user);
+    const docId = await createTestDocument(user, { status: "ready" });
     const right = await createMcq(docId, { answer: "A" });
     const wrong = await createMcq(docId, { answer: "A" });
     const skipped = await createMcq(docId, { answer: "A" });
@@ -171,31 +177,35 @@ describe("luyện thi trên DB thật", () => {
 
     const view = await loadAttempt(user, attempt.id);
     const tfView = view?.questions.find((q) => q.questionId === tf.id);
-    expect(tfView?.result).toEqual({
+    expect(tfView?.result).toMatchObject({
       isCorrect: false,
       points: 0.25,
       maxPoints: 1,
       correctAnswer: "ĐSĐS",
+      answerSource: "official",
+      flagged: false,
+      explanation: null,
     });
   });
 
-  it("đáp án chưa xác nhận không được dùng để chấm", async () => {
+  it("đề không có đáp án thì chấm bằng đáp án AI giải và ghi rõ nguồn", async () => {
     const user = await createTestUser();
-    const docId = await createTestDocument(user);
-    const q = await createMcq(docId, { answer: "A", verified: false });
+    const docId = await createTestDocument(user, { status: "ready" });
+    const q = await createMcq(docId, { answer: "A", source: "ai" });
     const attempt = await createAttempt(user, { documentId: docId });
     await saveAnswer(user, attempt.id, q.id, {
       answer: { option: "A" },
       timeSpentS: 1,
     });
     const score = await submitAttempt(user, attempt.id);
-    expect(score.points).toBe(0);
-    expect(score.correct).toBe(0);
+    expect(score.correct).toBe(1);
+    const view = await loadAttempt(user, attempt.id);
+    expect(view?.questions[0].result?.answerSource).toBe("ai");
   });
 
   it("từ chối câu trả lời sai dạng hoặc lựa chọn không tồn tại", async () => {
     const user = await createTestUser();
-    const docId = await createTestDocument(user);
+    const docId = await createTestDocument(user, { status: "ready" });
     const q = await createMcq(docId);
     const attempt = await createAttempt(user, { documentId: docId });
     await expect(
@@ -214,7 +224,7 @@ describe("luyện thi trên DB thật", () => {
 
   it("nộp rồi thì không sửa và không nộp lại được", async () => {
     const user = await createTestUser();
-    const docId = await createTestDocument(user);
+    const docId = await createTestDocument(user, { status: "ready" });
     const q = await createMcq(docId);
     const attempt = await createAttempt(user, { documentId: docId });
     await submitAttempt(user, attempt.id);
@@ -232,7 +242,7 @@ describe("luyện thi trên DB thật", () => {
 
   it("hai lần nộp đồng thời chỉ một lần thành công", async () => {
     const user = await createTestUser();
-    const docId = await createTestDocument(user);
+    const docId = await createTestDocument(user, { status: "ready" });
     await createMcq(docId);
     const attempt = await createAttempt(user, { documentId: docId });
 
@@ -246,7 +256,7 @@ describe("luyện thi trên DB thật", () => {
   it("lưu chạy song song với nộp: đáp án lưu trong DB luôn khớp kết quả đã chấm", async () => {
     for (let round = 0; round < 5; round++) {
       const user = await createTestUser();
-      const docId = await createTestDocument(user);
+      const docId = await createTestDocument(user, { status: "ready" });
       const q = await createMcq(docId, { answer: "A" });
       const attempt = await createAttempt(user, { documentId: docId });
       await saveAnswer(user, attempt.id, q.id, {
@@ -272,7 +282,7 @@ describe("luyện thi trên DB thật", () => {
 
   it("sửa đáp án sau khi nộp không đổi kết quả đã lưu", async () => {
     const user = await createTestUser();
-    const docId = await createTestDocument(user);
+    const docId = await createTestDocument(user, { status: "ready" });
     const q = await createMcq(docId, { answer: "A" });
     const attempt = await createAttempt(user, { documentId: docId });
     await saveAnswer(user, attempt.id, q.id, {
@@ -293,9 +303,9 @@ describe("luyện thi trên DB thật", () => {
     });
   });
 
-  it("ưu tiên đáp án official khi có nhiều đáp án đã xác nhận", async () => {
+  it("đáp án của đề luôn thắng đáp án AI", async () => {
     const user = await createTestUser();
-    const docId = await createTestDocument(user);
+    const docId = await createTestDocument(user, { status: "ready" });
     const q = await createMcq(docId, { answer: null });
     await prisma.answerKey.create({
       data: {
@@ -323,7 +333,7 @@ describe("luyện thi trên DB thật", () => {
 
   it("thời gian quá 24 giờ được kẹp lại, không chặn việc lưu", async () => {
     const user = await createTestUser();
-    const docId = await createTestDocument(user);
+    const docId = await createTestDocument(user, { status: "ready" });
     const q = await createMcq(docId);
     const attempt = await createAttempt(user, { documentId: docId });
     await saveAnswer(

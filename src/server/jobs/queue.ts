@@ -61,6 +61,17 @@ export async function failJob(
   return exhausted ? "failed" : "retry";
 }
 
+// Hết hạn mức AI trong ngày: trả job về hàng đợi tới 0 giờ hôm sau (giờ Việt Nam), không tính là một lần thử.
+export async function deferJobUntilTomorrow(id: bigint): Promise<void> {
+  await prisma.$executeRaw`
+    UPDATE jobs
+    SET status = 'queued', locked_at = NULL, attempts = greatest(attempts - 1, 0),
+        run_after = (date_trunc('day', now() AT TIME ZONE 'Asia/Ho_Chi_Minh') + interval '1 day')
+                    AT TIME ZONE 'Asia/Ho_Chi_Minh'
+    WHERE id = ${id}
+  `;
+}
+
 export function retryDelayMs(attempts: number): number {
   return Math.min(attempts, 5) * 30_000;
 }

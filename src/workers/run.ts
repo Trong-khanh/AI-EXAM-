@@ -9,9 +9,15 @@ import {
   MAX_ATTEMPTS,
   claimNextJob,
   completeJob,
+  deferJobUntilTomorrow,
   failJob,
   type ClaimedJob,
 } from "@/server/jobs/queue";
+import { aiCallsToday } from "@/server/ai/budget";
+import {
+  addDeferredNotice,
+  enrichDocument,
+} from "@/server/pipeline/enrich-document";
 import { extractDocument } from "@/server/pipeline/extract-document";
 import { parseDocument } from "@/server/pipeline/parse-document";
 
@@ -22,16 +28,34 @@ const payloadSchema = z.object({ documentId: z.uuid() });
 
 let stopping = false;
 
-async function handle(job: ClaimedJob, documentId: string): Promise<void> {
+async function handle(
+  job: ClaimedJob,
+  documentId: string,
+): Promise<"complete" | "deferred"> {
+  const env = getEnv();
   if (job.type === "extract") {
-    return extractDocument(documentId);
+    await extractDocument(documentId);
+    return "complete";
   }
   if (job.type === "parse") {
-    const env = getEnv();
-    return parseDocument(documentId, {
+    // Job hiện tại đã nằm trong số đếm, nên chỉ hoãn khi vượt hẳn hạn mức.
+    if ((await aiCallsToday()) > env.AI_DAILY_LIMIT) {
+      await addDeferredNotice(documentId);
+      return "deferred";
+    }
+    await parseDocument(documentId, {
       apiKey: env.DEEPSEEK_API_KEY,
       model: env.DEEPSEEK_MODEL,
     });
+    return "complete";
+  }
+  if (job.type === "enrich") {
+    const outcome = await enrichDocument(documentId, {
+      apiKey: env.DEEPSEEK_API_KEY,
+      model: env.DEEPSEEK_MODEL,
+      dailyLimit: env.AI_DAILY_LIMIT,
+    });
+    return outcome === "deferred" ? "deferred" : "complete";
   }
   throw new PermanentJobError(`Loại job không hỗ trợ: ${job.type}`);
 }
@@ -50,7 +74,13 @@ async function runOnce(): Promise<boolean> {
   const { documentId } = parsed.data;
 
   try {
-    await handle(job, documentId);
+    if ((await handle(job, documentId)) === "deferred") {
+      await deferJobUntilTomorrow(job.id);
+      console.log(
+        `[worker] ${job.type} hoãn tới ngày mai: hết lượt AI (job ${job.id})`,
+      );
+      return true;
+    }
     await completeJob(job.id);
     console.log(`[worker] ${job.type} xong (job ${job.id})`);
   } catch (err) {
@@ -61,9 +91,14 @@ async function runOnce(): Promise<boolean> {
       err instanceof PermanentJobError || job.attempts >= MAX_ATTEMPTS;
     const outcome = await failJob(job, message, { permanent });
     if (outcome === "failed") {
-      await prisma.document.update({
+      // Giải đề lỗi không làm hỏng đề: câu đã tách vẫn làm được, chỉ thiếu đáp án/lời giải ở các câu chưa giải.
+      // updateMany: tài liệu có thể đã bị xoá trong lúc job chạy.
+      await prisma.document.updateMany({
         where: { id: documentId },
-        data: { status: "failed", error: message },
+        data:
+          job.type === "enrich"
+            ? { status: "ready", error: `Chưa giải được hết đề: ${message}` }
+            : { status: "failed", error: message },
       });
     }
     console.error(
