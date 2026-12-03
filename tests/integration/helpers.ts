@@ -54,6 +54,10 @@ async function cleanup(): Promise<void> {
     DELETE FROM jobs
     WHERE type = 'it-test' OR payload->>'documentId' = ANY(${docIds}::text[])
   `;
+  // attempt_answers tham chiếu questions không cascade, nên xoá lượt làm bài trước.
+  await prisma.attempt.deleteMany({
+    where: { userId: { in: createdUserIds } },
+  });
   await prisma.question.deleteMany({ where: { documentId: { in: docIds } } });
   await prisma.document.deleteMany({ where: { id: { in: docIds } } });
   await prisma.user.deleteMany({ where: { id: { in: createdUserIds } } });
