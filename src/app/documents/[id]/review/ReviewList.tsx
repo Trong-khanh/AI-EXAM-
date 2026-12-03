@@ -1,50 +1,156 @@
 "use client";
 
 import { useState } from "react";
+import { StartPracticeButton } from "@/app/practice/StartPracticeButton";
+import {
+  alert,
+  badge,
+  button,
+  card,
+  input,
+  label,
+  type Tone,
+} from "@/components/ui";
 import type { ReviewQuestion } from "@/server/review/questions";
 
 type Subject = { id: number; code: string; nameVi: string };
 type Option = { label: string; text: string };
+type Status = ReviewQuestion["reviewStatus"];
+type Filter = "all" | Status;
 
-const REVIEW_LABEL: Record<ReviewQuestion["reviewStatus"], string> = {
-  pending: "Chờ duyệt",
-  approved: "Đã duyệt",
-  rejected: "Đã từ chối",
+const REVIEW: Record<Status, { label: string; tone: Tone }> = {
+  pending: { label: "Chờ duyệt", tone: "warning" },
+  approved: { label: "Đã duyệt", tone: "success" },
+  rejected: { label: "Đã từ chối", tone: "danger" },
 };
 
 const TYPE_LABEL: Record<ReviewQuestion["questionType"], string> = {
   mcq: "Trắc nghiệm",
   true_false_group: "Đúng/sai",
-  short_answer: "Tự luận ngắn",
+  short_answer: "Trả lời ngắn",
 };
 
+const FILTERS: { value: Filter; label: string }[] = [
+  { value: "all", label: "Tất cả" },
+  { value: "pending", label: "Chờ duyệt" },
+  { value: "approved", label: "Đã duyệt" },
+  { value: "rejected", label: "Từ chối" },
+];
+
 export function ReviewList({
+  documentId,
   initial,
   subjects,
 }: {
+  documentId: string;
   initial: ReviewQuestion[];
   subjects: Subject[];
 }) {
   const [questions, setQuestions] = useState(initial);
+  const [filter, setFilter] = useState<Filter>("all");
   const replace = (updated: ReviewQuestion) =>
     setQuestions((prev) =>
       prev.map((q) => (q.id === updated.id ? updated : q)),
     );
 
+  const counts: Record<Filter, number> = {
+    all: questions.length,
+    pending: questions.filter((q) => q.reviewStatus === "pending").length,
+    approved: questions.filter((q) => q.reviewStatus === "approved").length,
+    rejected: questions.filter((q) => q.reviewStatus === "rejected").length,
+  };
+  const visible = questions
+    .map((question, i) => ({ question, number: i + 1 }))
+    .filter(
+      ({ question }) => filter === "all" || question.reviewStatus === filter,
+    );
+  const progress = Math.round(
+    ((counts.approved + counts.rejected) / Math.max(1, counts.all)) * 100,
+  );
+
   return (
-    <ol className="flex flex-col gap-4">
-      {questions.map((question, index) => (
-        <QuestionCard
-          key={question.id}
-          index={index + 1}
-          question={question}
-          subjects={subjects}
-          onSaved={replace}
-        />
-      ))}
-    </ol>
+    <div className="flex flex-col gap-4">
+      <section className={`${card} flex flex-col gap-3 p-4`}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-sm text-muted">Đã duyệt</p>
+            <p className="text-2xl font-semibold">
+              {counts.approved}
+              <span className="text-base font-normal text-muted">
+                {" "}
+                / {counts.all} câu
+              </span>
+            </p>
+          </div>
+          {counts.approved > 0 && (
+            <StartPracticeButton documentId={documentId} label="Luyện đề này" />
+          )}
+        </div>
+        <div
+          className="h-2 overflow-hidden rounded-full bg-subtle"
+          role="progressbar"
+          aria-valuenow={progress}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-label="Tiến độ duyệt"
+        >
+          <div
+            className="h-full rounded-full bg-emerald-600 transition-[width]"
+            style={{ width: `${progress}%` }}
+          />
+        </div>
+      </section>
+
+      <div
+        role="tablist"
+        aria-label="Lọc theo trạng thái"
+        className="sticky top-14 z-10 -mx-4 flex flex-wrap gap-1.5 bg-background/90 px-4 py-2 backdrop-blur"
+      >
+        {FILTERS.map((f) => (
+          <button
+            key={f.value}
+            type="button"
+            role="tab"
+            aria-selected={filter === f.value}
+            onClick={() => setFilter(f.value)}
+            className={`inline-flex min-h-10 items-center gap-1.5 rounded-full border px-3.5 text-sm font-medium transition-colors ${
+              filter === f.value
+                ? "border-emerald-700 bg-emerald-700 text-white"
+                : "border-line bg-surface text-muted hover:text-foreground"
+            }`}
+          >
+            {f.label}
+            <span className="tabular-nums opacity-80">{counts[f.value]}</span>
+          </button>
+        ))}
+      </div>
+
+      {visible.length === 0 ? (
+        <p className={`${card} p-6 text-center text-sm text-muted`}>
+          Không có câu nào trong mục này.
+        </p>
+      ) : (
+        <ol className="flex flex-col gap-3">
+          {visible.map(({ question, number }) => (
+            <QuestionCard
+              key={question.id}
+              index={number}
+              question={question}
+              subjects={subjects}
+              onSaved={replace}
+            />
+          ))}
+        </ol>
+      )}
+    </div>
   );
 }
+
+const STATUS_BORDER: Record<Status, string> = {
+  pending: "border-l-amber-500",
+  approved: "border-l-emerald-600",
+  rejected: "border-l-red-500",
+};
 
 function QuestionCard({
   index,
@@ -63,11 +169,12 @@ function QuestionCard({
     formatOptions(question.options),
   );
   const [answer, setAnswer] = useState(question.answer?.value ?? "");
+  const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const isMcq = question.questionType === "mcq";
 
-  async function save(reviewStatus?: ReviewQuestion["reviewStatus"]) {
+  async function save(reviewStatus?: Status) {
     setError(null);
     if (!stem.trim()) {
       setError("Nội dung câu hỏi không được để trống.");
@@ -82,6 +189,7 @@ function QuestionCard({
       const options = parseOptions(optionsText);
       if (!options) {
         setError('Mỗi lựa chọn một dòng, dạng "A. nội dung", ít nhất 2 dòng.');
+        setEditing(true);
         return;
       }
       body.options = options;
@@ -100,7 +208,10 @@ function QuestionCard({
         setError(readError(data) ?? "Không lưu được. Thử lại sau.");
         return;
       }
-      if (isQuestionResponse(data)) onSaved(data.question);
+      if (isQuestionResponse(data)) {
+        onSaved(data.question);
+        setEditing(false);
+      }
     } catch {
       setError("Mất kết nối tới máy chủ. Thử lại.");
     } finally {
@@ -108,108 +219,197 @@ function QuestionCard({
     }
   }
 
+  function cancelEdit() {
+    setStem(question.stem);
+    setSubjectId(question.subjectId);
+    setOptionsText(formatOptions(question.options));
+    setAnswer(question.answer?.value ?? "");
+    setError(null);
+    setEditing(false);
+  }
+
+  const status = REVIEW[question.reviewStatus];
+  const subjectName = subjects.find((s) => s.id === question.subjectId)?.nameVi;
+  const correct = question.answer?.value.trim().toUpperCase();
+
   return (
-    <li className="flex flex-col gap-3 rounded-lg border p-4">
-      <div className="flex flex-wrap items-center gap-2 text-xs">
-        <span className="font-medium">Câu {index}</span>
-        <span className="rounded bg-zinc-200 px-2 py-0.5 text-zinc-900">
+    <li
+      className={`${card} flex flex-col gap-3 border-l-4 p-4 ${STATUS_BORDER[question.reviewStatus]}`}
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-semibold">Câu {index}</span>
+        <span className={badge[status.tone]}>{status.label}</span>
+        <span className={badge.neutral}>
           {TYPE_LABEL[question.questionType]}
         </span>
-        <span className="rounded bg-zinc-200 px-2 py-0.5 text-zinc-900">
-          {REVIEW_LABEL[question.reviewStatus]}
-        </span>
+        {subjectName && <span className={badge.neutral}>{subjectName}</span>}
         {question.answer && !question.answer.verified && (
-          <span className="rounded bg-amber-200 px-2 py-0.5 text-amber-950">
-            Đáp án chưa xác nhận
-          </span>
+          <span className={badge.warning}>Đáp án chưa xác nhận</span>
         )}
       </div>
 
-      <label className="flex flex-col gap-1 text-sm">
-        Môn học
-        <select
-          className="rounded border px-2 py-2"
-          value={subjectId}
-          onChange={(e) => setSubjectId(Number(e.target.value))}
-          disabled={busy}
-        >
-          {subjects.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.nameVi}
-            </option>
-          ))}
-        </select>
-      </label>
-
-      <label className="flex flex-col gap-1 text-sm">
-        Nội dung
-        <textarea
-          className="min-h-24 rounded border px-2 py-2"
-          value={stem}
-          onChange={(e) => setStem(e.target.value)}
-          disabled={busy}
-        />
-      </label>
-
-      {isMcq && (
-        <label className="flex flex-col gap-1 text-sm">
-          Lựa chọn (mỗi dòng một lựa chọn, dạng &quot;A. nội dung&quot;)
-          <textarea
-            className="min-h-24 rounded border px-2 py-2"
-            value={optionsText}
-            onChange={(e) => setOptionsText(e.target.value)}
-            disabled={busy}
-          />
-        </label>
+      {editing ? (
+        <div className="flex flex-col gap-3">
+          <label className={label}>
+            Môn học
+            <select
+              className={input}
+              value={subjectId}
+              onChange={(e) => setSubjectId(Number(e.target.value))}
+              disabled={busy}
+            >
+              {subjects.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.nameVi}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className={label}>
+            Nội dung
+            <textarea
+              className={`${input} min-h-28`}
+              value={stem}
+              onChange={(e) => setStem(e.target.value)}
+              disabled={busy}
+            />
+          </label>
+          {isMcq && (
+            <label className={label}>
+              Lựa chọn
+              <span className="text-xs font-normal text-muted">
+                Mỗi dòng một lựa chọn, dạng &quot;A. nội dung&quot;
+              </span>
+              <textarea
+                className={`${input} min-h-28`}
+                value={optionsText}
+                onChange={(e) => setOptionsText(e.target.value)}
+                disabled={busy}
+              />
+            </label>
+          )}
+          <label className={label}>
+            Đáp án
+            <input
+              className={input}
+              value={answer}
+              placeholder={
+                isMcq
+                  ? "Chữ cái, ví dụ B"
+                  : question.questionType === "true_false_group"
+                    ? "Ví dụ: Đ S Đ S"
+                    : "Để trống nếu không có"
+              }
+              onChange={(e) => setAnswer(e.target.value)}
+              disabled={busy}
+            />
+          </label>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-3">
+          <p className="whitespace-pre-wrap leading-relaxed">{question.stem}</p>
+          {question.options && (
+            <ul className="flex flex-col gap-1.5">
+              {question.options.map((o) => {
+                const isCorrect = correct === o.label.toUpperCase();
+                return (
+                  <li
+                    key={o.label}
+                    className={`flex gap-2 rounded-lg px-3 py-2 text-sm ${
+                      isCorrect
+                        ? "bg-emerald-50 font-medium text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200"
+                        : "bg-subtle"
+                    }`}
+                  >
+                    <span className="font-semibold">{o.label}.</span>
+                    <span className="flex-1">{o.text}</span>
+                    {isCorrect && <span aria-label="Đáp án">✓</span>}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {!isMcq && (
+            <p className="text-sm">
+              <span className="text-muted">Đáp án: </span>
+              <span className="font-medium">
+                {question.answer?.value ?? "Chưa có"}
+              </span>
+            </p>
+          )}
+          {isMcq && !question.answer && (
+            <p className="text-sm text-muted">Chưa có đáp án.</p>
+          )}
+        </div>
       )}
 
-      <label className="flex flex-col gap-1 text-sm">
-        Đáp án
-        <input
-          className="rounded border px-2 py-2"
-          value={answer}
-          placeholder={isMcq ? "Chữ cái, ví dụ B" : "Để trống nếu không có"}
-          onChange={(e) => setAnswer(e.target.value)}
-          disabled={busy}
-        />
-      </label>
+      {error && (
+        <p role="alert" className={alert.danger}>
+          {error}
+        </p>
+      )}
 
-      {error && <p className="text-sm text-red-600">{error}</p>}
-
-      <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          onClick={() => save()}
-          disabled={busy}
-          className="rounded border px-3 py-2 text-sm disabled:opacity-50"
-        >
-          {busy ? "Đang lưu..." : "Lưu sửa"}
-        </button>
-        <button
-          type="button"
-          onClick={() => save("approved")}
-          disabled={busy}
-          className="rounded bg-emerald-700 px-3 py-2 text-sm text-white disabled:opacity-50"
-        >
-          Duyệt
-        </button>
-        <button
-          type="button"
-          onClick={() => save("rejected")}
-          disabled={busy}
-          className="rounded border border-red-600 px-3 py-2 text-sm text-red-700 disabled:opacity-50"
-        >
-          Từ chối
-        </button>
-        {question.reviewStatus !== "pending" && (
-          <button
-            type="button"
-            onClick={() => save("pending")}
-            disabled={busy}
-            className="rounded border px-3 py-2 text-sm disabled:opacity-50"
-          >
-            Hoàn tác về chờ duyệt
-          </button>
+      <div className="flex flex-wrap gap-2 border-t border-line pt-3">
+        {editing ? (
+          <>
+            <button
+              type="button"
+              onClick={() => save()}
+              disabled={busy}
+              className={button.primary}
+            >
+              {busy ? "Đang lưu..." : "Lưu"}
+            </button>
+            <button
+              type="button"
+              onClick={cancelEdit}
+              disabled={busy}
+              className={button.ghost}
+            >
+              Huỷ
+            </button>
+          </>
+        ) : (
+          <>
+            {question.reviewStatus !== "approved" && (
+              <button
+                type="button"
+                onClick={() => save("approved")}
+                disabled={busy}
+                className={button.primary}
+              >
+                {busy ? "Đang lưu..." : "Duyệt"}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setEditing(true)}
+              disabled={busy}
+              className={button.secondary}
+            >
+              Sửa
+            </button>
+            {question.reviewStatus === "pending" && (
+              <button
+                type="button"
+                onClick={() => save("rejected")}
+                disabled={busy}
+                className={`${button.danger} ml-auto`}
+              >
+                Từ chối
+              </button>
+            )}
+            {question.reviewStatus !== "pending" && (
+              <button
+                type="button"
+                onClick={() => save("pending")}
+                disabled={busy}
+                className={`${button.ghost} ml-auto`}
+              >
+                Hoàn tác
+              </button>
+            )}
+          </>
         )}
       </div>
     </li>

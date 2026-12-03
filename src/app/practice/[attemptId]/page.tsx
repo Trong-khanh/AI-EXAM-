@@ -2,6 +2,8 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { notFound, redirect } from "next/navigation";
 import { z } from "zod";
+import { AppHeader } from "@/components/AppHeader";
+import { pageMain } from "@/components/ui";
 import { getSessionUserId } from "@/server/auth/current-user";
 import { loadAttempt } from "@/server/practice/attempts";
 import { AttemptResult } from "./AttemptResult";
@@ -13,16 +15,22 @@ export default function AttemptPage({
   params: Promise<{ attemptId: string }>;
 }) {
   return (
-    <main className="mx-auto flex max-w-3xl flex-col gap-6 p-4">
-      <Link href="/practice" className="text-sm text-zinc-600 underline">
-        ← Luyện thi
-      </Link>
-      <Suspense
-        fallback={<p className="text-sm text-zinc-600">Đang tải bài làm...</p>}
-      >
-        <AttemptContent params={params} />
-      </Suspense>
-    </main>
+    <>
+      <AppHeader active="practice" />
+      <main className={pageMain}>
+        <Link
+          href="/practice"
+          className="-my-2 inline-flex min-h-11 items-center self-start text-sm text-muted hover:text-foreground"
+        >
+          ← Luyện thi
+        </Link>
+        <Suspense
+          fallback={<p className="text-sm text-muted">Đang tải bài làm...</p>}
+        >
+          <AttemptContent params={params} />
+        </Suspense>
+      </main>
+    </>
   );
 }
 
