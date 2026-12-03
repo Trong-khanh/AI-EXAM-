@@ -27,7 +27,8 @@ const node = (
 // Cây Lớp → Phần → Chủ đề theo chương trình GDPT 2018. Mã đầy đủ ghép mã các tầng bằng dấu chấm (L12.KC.CHONG_MY)
 // để biết lớp và phần của câu hỏi mà không cần thêm cột vào bảng topics.
 
-// Ngữ pháp xếp theo lớp xuất hiện lần đầu trong sách GDPT 2018; cùng một điểm ngữ pháp có thể được ôn lại ở lớp sau.
+// Ngữ pháp xếp theo lớp xuất hiện lần đầu trong bộ sách Global Success; cùng một điểm ngữ pháp có thể được ôn lại ở
+// lớp sau. Điểm ngữ pháp đề thi có hỏi nhưng bộ sách không dạy nằm ở CHUNG.NP.
 // Dạng bài kỹ năng (đọc hiểu, điền khuyết, sắp xếp) không gắn với một lớp nên nằm trong nhánh CHUNG.
 const englishTree: TopicNode[] = [
   {
@@ -85,13 +86,12 @@ const englishTree: TopicNode[] = [
         children: [
           leaf("MAO_TU", "Mạo từ"),
           leaf("SO_SANH_KEP", "So sánh kép"),
-          leaf("HOA_HOP_CHU_VI", "Hòa hợp chủ ngữ và động từ"),
-          leaf("QUA_KHU_HOAN_THANH", "Thì quá khứ hoàn thành"),
           leaf("TRUYEN_KHIEN", "Thể truyền khiến (have/get something done)"),
           leaf("WHICH_CA_MENH_DE", "Mệnh đề quan hệ với which thay cả mệnh đề"),
-          leaf("DIEU_KIEN_3_HON_HOP", "Câu điều kiện loại 3 và hỗn hợp"),
-          leaf("MENH_DE_TRANG_NGU", "Mệnh đề trạng ngữ và liên từ phụ thuộc"),
-          leaf("DAO_NGU", "Đảo ngữ"),
+          leaf(
+            "MENH_DE_TRANG_NGU",
+            "Mệnh đề trạng ngữ chỉ cách thức, kết quả, điều kiện, so sánh",
+          ),
         ],
       },
     ],
@@ -100,6 +100,16 @@ const englishTree: TopicNode[] = [
     code: "CHUNG",
     nameVi: "Kỹ năng chung",
     children: [
+      {
+        code: "NP",
+        nameVi: "Ngữ pháp ngoài sách Global Success",
+        children: [
+          leaf("HOA_HOP_CHU_VI", "Hòa hợp chủ ngữ và động từ"),
+          leaf("QUA_KHU_HOAN_THANH", "Thì quá khứ hoàn thành"),
+          leaf("DIEU_KIEN_3_HON_HOP", "Câu điều kiện loại 3 và hỗn hợp"),
+          leaf("DAO_NGU", "Đảo ngữ"),
+        ],
+      },
       {
         code: "NA",
         nameVi: "Ngữ âm",
@@ -112,7 +122,9 @@ const englishTree: TopicNode[] = [
           leaf("TU_LOAI", "Từ loại và cấu tạo từ"),
           leaf("KET_HOP_TU", "Kết hợp từ (collocation) và thành ngữ"),
           leaf("CUM_DONG_TU", "Cụm động từ (phrasal verbs)"),
-          leaf("TU_NOI", "Từ nối, từ chỉ dẫn và lượng từ"),
+          leaf("TU_NOI", "Từ nối và từ chỉ dẫn"),
+          leaf("GIOI_TU", "Giới từ (kể cả động từ, tính từ đi với giới từ)"),
+          leaf("LUONG_TU", "Lượng từ"),
           leaf("NGHIA_TU", "Chọn từ theo nghĩa và ngữ cảnh"),
         ],
       },
@@ -132,11 +144,7 @@ const englishTree: TopicNode[] = [
       {
         code: "DK",
         nameVi: "Điền khuyết",
-        children: [
-          leaf("THONG_BAO", "Điền vào thông báo, quảng cáo"),
-          leaf("DOAN_VAN", "Điền từ hoặc cụm từ vào đoạn văn"),
-          leaf("DIEN_CAU", "Điền câu hoặc mệnh đề vào đoạn văn"),
-        ],
+        children: [leaf("DIEN_CAU", "Điền câu hoặc mệnh đề vào đoạn văn")],
       },
       {
         code: "SX",
@@ -206,7 +214,10 @@ const historyTree: TopicNode[] = [
       leaf("ASEAN", "ASEAN: những chặng đường lịch sử"),
     ]),
     node("KC", "Cách mạng và kháng chiến từ năm 1945", [
-      leaf("THANG_TAM", "Cách mạng tháng Tám năm 1945"),
+      leaf(
+        "THANG_TAM",
+        "Cách mạng tháng Tám năm 1945 và quá trình chuẩn bị (1930–1945)",
+      ),
       leaf("CHONG_PHAP", "Kháng chiến chống thực dân Pháp (1945–1954)"),
       leaf("CHONG_MY", "Kháng chiến chống Mỹ, cứu nước (1954–1975)"),
       leaf("BAO_VE_TO_QUOC", "Chiến tranh bảo vệ Tổ quốc từ năm 1975 đến nay"),
@@ -232,11 +243,14 @@ const geographyTree: TopicNode[] = [
       leaf("QUY_LUAT", "Quy luật thống nhất và hoàn chỉnh, quy luật địa đới"),
     ]),
     node("KT", "Địa lí kinh tế – xã hội đại cương", [
-      leaf("DAN_SO", "Dân số, cơ cấu dân số và đô thị hóa"),
+      leaf("DAN_SO", "Dân số, cơ cấu dân số và đô thị hóa trên thế giới"),
       leaf("NGUON_LUC", "Nguồn lực và cơ cấu kinh tế"),
-      leaf("NONG_NGHIEP", "Nông nghiệp, lâm nghiệp, thủy sản"),
-      leaf("CONG_NGHIEP", "Công nghiệp"),
-      leaf("DICH_VU", "Dịch vụ"),
+      leaf(
+        "NONG_NGHIEP",
+        "Nông nghiệp, lâm nghiệp, thủy sản thế giới (đại cương)",
+      ),
+      leaf("CONG_NGHIEP", "Công nghiệp thế giới (đại cương)"),
+      leaf("DICH_VU", "Dịch vụ thế giới (đại cương)"),
       leaf("BEN_VUNG", "Môi trường và phát triển bền vững"),
     ]),
   ]),
@@ -273,14 +287,14 @@ const geographyTree: TopicNode[] = [
       ),
     ]),
     node("DC", "Địa lí dân cư Việt Nam", [
-      leaf("DAN_SO", "Dân số và phân bố dân cư"),
-      leaf("LAO_DONG", "Lao động và việc làm"),
-      leaf("DO_THI_HOA", "Đô thị hóa"),
+      leaf("DAN_SO", "Dân số và phân bố dân cư Việt Nam"),
+      leaf("LAO_DONG", "Lao động và việc làm ở Việt Nam"),
+      leaf("DO_THI_HOA", "Đô thị hóa ở Việt Nam"),
     ]),
     node("KT", "Địa lí các ngành kinh tế", [
       leaf("CHUYEN_DICH", "Chuyển dịch cơ cấu kinh tế"),
-      leaf("NONG_NGHIEP", "Nông nghiệp, lâm nghiệp, thủy sản"),
-      leaf("CONG_NGHIEP", "Công nghiệp"),
+      leaf("NONG_NGHIEP", "Nông nghiệp, lâm nghiệp, thủy sản Việt Nam"),
+      leaf("CONG_NGHIEP", "Công nghiệp Việt Nam"),
       leaf("GIAO_THONG", "Giao thông vận tải và bưu chính viễn thông"),
       leaf("THUONG_MAI_DU_LICH", "Thương mại và du lịch"),
     ]),
@@ -293,6 +307,7 @@ const geographyTree: TopicNode[] = [
       leaf("DONG_NAM_BO", "Đông Nam Bộ"),
       leaf("DB_SONG_CUU_LONG", "Đồng bằng sông Cửu Long"),
       leaf("BIEN_DAO", "Kinh tế biển và an ninh quốc phòng ở Biển Đông"),
+      leaf("KINH_TE_TRONG_DIEM", "Các vùng kinh tế trọng điểm"),
     ]),
   ]),
   node("CHUNG", "Kỹ năng chung", [

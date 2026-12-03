@@ -1,8 +1,12 @@
 import { z } from "zod";
 import { parseTrueFalseKey } from "@/server/practice/grade";
 
-// Đổi phiên bản khi sửa prompt: lời giải được cache theo (câu hỏi, model, phiên bản).
+// Đổi phiên bản khi sửa phần lời giải của prompt: lời giải được cache theo (câu hỏi, model, phiên bản).
+// Thêm phân loại chủ đề không đổi phiên bản: chủ đề lưu ở questions chứ không ở lời giải, và đổi phiên bản thì
+// sửa một câu ở đề cũ sẽ làm cả đề bị giải lại.
 export const ENRICH_PROMPT_VERSION = "enrich-v2";
+
+export type EnrichTopic = { code: string; name: string };
 
 export type EnrichQuestion = {
   index: number;
@@ -20,11 +24,12 @@ export function buildEnrichSystemPrompt(): string {
     "2. Viết lời giải bằng tiếng Việt, dễ hiểu cho học sinh lớp 12 (môn Tiếng Anh: giải thích bằng tiếng Việt, giữ nguyên từ/cấu trúc tiếng Anh).",
     "Chỉ trả về một đối tượng JSON đúng dạng:",
     // Cấu trúc phẳng có chủ đích: khi lời giải nằm trong object lồng, model hay đóng thiếu một } giữa hai câu.
-    '{"items":[{"index":number,"answer":string|null,"summary":string,"steps":[string],"options":[{"label":string,"why":string}],"example":string,"tip":string}]}',
+    '{"items":[{"index":number,"answer":string|null,"topic":string|null,"summary":string,"steps":[string],"options":[{"label":string,"why":string}],"example":string,"tip":string}]}',
     "Quy tắc:",
     '- answer là đáp án bạn tự giải ra. mcq: một chữ cái (ví dụ "B"). true_false_group: 4 ký tự Đ hoặc S theo thứ tự ý a, b, c, d (ví dụ "ĐSĐS"). short_answer: giá trị ngắn gọn (ví dụ "12" hoặc "0,5").',
     "- Nếu câu có officialAnswer thì đó là đáp án của đề: lời giải phải giải thích vì sao officialAnswer đúng. answer vẫn là kết quả bạn tự giải để đối chiếu.",
     "- Đề thiếu dữ kiện hoặc không giải chắc chắn được thì answer là null và nói rõ lý do trong summary. Không đoán bừa.",
+    "- topic: mã (code) của chủ đề phù hợp nhất với kiến thức câu hỏi kiểm tra, chọn trong danh sách topics của đúng môn của câu đó (khoá là tên môn). Chép nguyên mã. Môn không có danh sách hoặc không chủ đề nào phù hợp thì topic là null.",
     "- summary: 1-2 câu nêu ý chính / kiến thức cần dùng.",
     "- steps: các bước làm ngắn gọn, mỗi bước một câu.",
     "- options: với mcq giải thích vì sao từng lựa chọn đúng/sai (label là chữ cái); với true_false_group giải thích từng ý (label là a, b, c, d); short_answer để mảng rỗng.",
@@ -37,8 +42,19 @@ export function buildEnrichSystemPrompt(): string {
   ].join("\n");
 }
 
-export function buildEnrichUserPrompt(questions: EnrichQuestion[]): string {
-  return JSON.stringify({ questions });
+// topics: chủ đề lá theo tên môn, chỉ gồm môn có danh mục; để trống thì không gửi để tiết kiệm token.
+export function buildEnrichUserPrompt(
+  questions: EnrichQuestion[],
+  topics: Record<string, EnrichTopic[]> = {},
+): string {
+  const withTopics = Object.fromEntries(
+    Object.entries(topics).filter(([, list]) => list.length > 0),
+  );
+  return JSON.stringify(
+    Object.keys(withTopics).length > 0
+      ? { topics: withTopics, questions }
+      : { questions },
+  );
 }
 
 const text = (max: number) => z.string().trim().min(1).max(max);
@@ -56,13 +72,22 @@ export type Explanation = z.infer<typeof explanationSchema>;
 const itemSchema = explanationSchema.extend({
   index: z.number().int().positive(),
   answer: z.string().trim().max(200).nullable(),
+  // Chủ đề là phần phụ: thiếu hoặc sai kiểu thì coi như không phân loại, không bỏ lời giải của câu.
+  topic: z.unknown().optional(),
 });
 
 export type EnrichItem = {
   index: number;
   answer: string | null;
+  topic: string | null;
   explanation: Explanation;
 };
+
+function readTopic(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const code = value.trim();
+  return code.length > 0 && code.length <= 100 ? code : null;
+}
 
 // Validate từng câu riêng: một câu hỏng không làm mất cả lô.
 export function parseEnrichResponse(payload: unknown): EnrichItem[] {
@@ -74,8 +99,8 @@ export function parseEnrichResponse(payload: unknown): EnrichItem[] {
   for (const raw of list) {
     const parsed = itemSchema.safeParse(raw);
     if (parsed.success) {
-      const { index, answer, ...explanation } = parsed.data;
-      items.push({ index, answer, explanation });
+      const { index, answer, topic, ...explanation } = parsed.data;
+      items.push({ index, answer, topic: readTopic(topic), explanation });
     }
   }
   return items;

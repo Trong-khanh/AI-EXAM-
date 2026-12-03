@@ -61,16 +61,21 @@ async function createMcq(docId: string, official: string | null = null) {
 }
 
 // AI giả: trả mọi câu trong lô với cùng đáp án (hoặc theo hàm tuỳ chọn).
-function fakeAi(answerFor: (index: number) => string | null = () => "B") {
+function fakeAi(
+  answerFor: (index: number) => string | null = () => "B",
+  // Theo nội dung câu, không theo index: câu tạo liền nhau có thể trùng created_at nên thứ tự trong lô không cố định.
+  topicFor: (stem: string) => string | null = () => null,
+) {
   return vi.fn(async (req: { user: string }): Promise<JsonCompletion> => {
     const { questions } = JSON.parse(req.user) as {
-      questions: { index: number }[];
+      questions: { index: number; stem: string }[];
     };
     return {
       data: {
         items: questions.map((q) => ({
           index: q.index,
           answer: answerFor(q.index),
+          topic: topicFor(q.stem),
           ...explanation,
         })),
       },
@@ -424,5 +429,144 @@ describe("enrichDocument trên DB thật", () => {
       where: { id: docId },
     });
     expect(doc).toMatchObject({ status: "ready", error: null });
+  });
+});
+
+// Dựa vào danh mục đã seed vào DB test (npm run db:seed): mỗi môn lấy hai chủ đề lá bất kỳ.
+async function leafTopics(subjectCode: string) {
+  return prisma.topic.findMany({
+    where: { subject: { code: subjectCode }, children: { none: {} } },
+    orderBy: { code: "asc" },
+    take: 2,
+    select: { id: true, code: true },
+  });
+}
+
+describe("enrichDocument gắn chủ đề", () => {
+  it("chỉ gắn mã thuộc đúng môn của câu, bỏ mã lạ, không ghi đè chủ đề đã có", async () => {
+    const [eng, engOther] = await leafTopics("ENG");
+    const [geo] = await leafTopics("GEO");
+    const user = await createTestUser();
+    const docId = await createTestDocument(user, { status: "parsing" });
+    const q1 = await createMcq(docId);
+    const q2 = await createMcq(docId);
+    const q3 = await createMcq(docId);
+    const q4 = await createMcq(docId);
+    await prisma.question.update({
+      where: { id: q4.id },
+      data: { topicId: engOther.id },
+    });
+    // Lô có hai môn: AI trả mã Tiếng Anh cho câu Địa lí thì không được gắn.
+    const geoSubject = await prisma.subject.findUniqueOrThrow({
+      where: { code: "GEO" },
+      select: { id: true },
+    });
+    const q5 = await prisma.question.create({
+      data: {
+        subjectId: geoSubject.id,
+        documentId: docId,
+        questionType: "mcq",
+        stem: `Câu Địa ${Math.random()}`,
+        options,
+        origin: "upload",
+        reviewStatus: "approved",
+      },
+      select: { id: true },
+    });
+    const codeById = new Map([
+      [q1.id, eng.code],
+      [q2.id, geo.code],
+      [q3.id, "KHONG.CO.MA"],
+      [q4.id, eng.code],
+      [q5.id, eng.code],
+    ]);
+    const stems = await prisma.question.findMany({
+      where: { id: { in: [...codeById.keys()] } },
+      select: { id: true, stem: true },
+    });
+    const codeByStem = new Map(
+      stems.map((q) => [q.stem, codeById.get(q.id) ?? null]),
+    );
+    const ask = fakeAi(undefined, (stem) => codeByStem.get(stem) ?? null);
+
+    expect(await run(docId, ask)).toBe("done");
+
+    const sent = JSON.parse(ask.mock.calls[0][0].user) as {
+      topics: Record<string, { code: string }[]>;
+    };
+    expect(Object.keys(sent.topics).sort()).toEqual(["Tiếng Anh", "Địa lí"]);
+    expect(sent.topics["Tiếng Anh"].map((t) => t.code)).toContain(eng.code);
+
+    const topics = await prisma.question.findMany({
+      where: { id: { in: [q1.id, q2.id, q3.id, q4.id, q5.id] } },
+      select: { id: true, topicId: true },
+    });
+    const topicOf = new Map(topics.map((q) => [q.id, q.topicId]));
+    expect(topicOf.get(q1.id)).toBe(eng.id);
+    expect(topicOf.get(q2.id)).toBeNull();
+    expect(topicOf.get(q3.id)).toBeNull();
+    expect(topicOf.get(q4.id)).toBe(engOther.id);
+    expect(topicOf.get(q5.id)).toBeNull();
+    // Chủ đề sai không làm mất lời giải của câu.
+    expect(
+      await prisma.aiExplanation.count({
+        where: { questionId: { in: [q2.id, q3.id] } },
+      }),
+    ).toBe(2);
+  });
+
+  it("câu bị đổi môn trong lúc chờ AI thì không gắn chủ đề của môn cũ", async () => {
+    const [eng] = await leafTopics("ENG");
+    const geo = await prisma.subject.findUniqueOrThrow({
+      where: { code: "GEO" },
+      select: { id: true },
+    });
+    const user = await createTestUser();
+    const docId = await createTestDocument(user, { status: "parsing" });
+    const question = await createMcq(docId);
+    const answer = fakeAi(undefined, () => eng.code);
+    const ask: typeof answer = vi.fn(async (req: { user: string }) => {
+      await prisma.question.update({
+        where: { id: question.id },
+        data: { subjectId: geo.id },
+      });
+      return answer(req);
+    });
+
+    expect(await run(docId, ask)).toBe("done");
+    const saved = await prisma.question.findUniqueOrThrow({
+      where: { id: question.id },
+      select: { subjectId: true, topicId: true },
+    });
+    expect(saved).toEqual({ subjectId: geo.id, topicId: null });
+  });
+
+  it("môn chưa có danh mục (Ngữ văn) thì không gửi danh sách chủ đề", async () => {
+    const lit = await prisma.subject.findUniqueOrThrow({
+      where: { code: "LIT" },
+      select: { id: true },
+    });
+    const user = await createTestUser();
+    const docId = await createTestDocument(user, { status: "parsing" });
+    await prisma.question.create({
+      data: {
+        subjectId: lit.id,
+        documentId: docId,
+        questionType: "mcq",
+        stem: `Câu Văn ${Math.random()}`,
+        options,
+        origin: "upload",
+        reviewStatus: "approved",
+      },
+    });
+    const ask = fakeAi(undefined, () => "L10.NP.HIEN_TAI");
+
+    expect(await run(docId, ask)).toBe("done");
+    expect(JSON.parse(ask.mock.calls[0][0].user)).not.toHaveProperty("topics");
+    const question = await prisma.question.findFirstOrThrow({
+      where: { documentId: docId },
+      select: { topicId: true },
+    });
+    expect(question.topicId).toBeNull();
   });
 });

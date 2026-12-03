@@ -33,6 +33,26 @@ describe("parseEnrichResponse", () => {
     expect(items[0].explanation).toEqual(explanation);
   });
 
+  it("đọc mã chủ đề; thiếu, rỗng hoặc sai kiểu thì là null nhưng vẫn giữ lời giải", () => {
+    const items = parseEnrichResponse({
+      items: [
+        { index: 1, answer: "B", topic: " L10.NP.HIEN_TAI ", ...explanation },
+        { index: 2, answer: "B", ...explanation },
+        { index: 3, answer: "B", topic: "", ...explanation },
+        { index: 4, answer: "B", topic: 7, ...explanation },
+        { index: 5, answer: "B", topic: "x".repeat(101), ...explanation },
+      ],
+    });
+    expect(items.map((i) => i.topic)).toEqual([
+      "L10.NP.HIEN_TAI",
+      null,
+      null,
+      null,
+      null,
+    ]);
+    expect(items[3].explanation).toEqual(explanation);
+  });
+
   it("không nhận dạng lồng explanation cũ (prompt yêu cầu dạng phẳng)", () => {
     expect(
       parseEnrichResponse({ items: [{ index: 1, answer: "B", explanation }] }),
@@ -102,6 +122,35 @@ describe("lưu và đọc lời giải", () => {
     expect(
       readExplanation(JSON.stringify({ v: 1, summary: "thiếu" })),
     ).toBeNull();
+  });
+});
+
+describe("buildEnrichUserPrompt: chủ đề", () => {
+  const question = {
+    index: 1,
+    type: "mcq" as const,
+    subject: "Tiếng Anh",
+    stem: "x",
+    options: [{ label: "A", text: "x" }],
+    officialAnswer: null,
+  };
+
+  it("gửi danh sách chủ đề theo tên môn, bỏ môn không có danh mục", () => {
+    const sent = JSON.parse(
+      buildEnrichUserPrompt([question], {
+        "Tiếng Anh": [{ code: "L10.NP.HIEN_TAI", name: "Thì hiện tại" }],
+        "Ngữ văn": [],
+      }),
+    );
+    expect(sent.topics).toEqual({
+      "Tiếng Anh": [{ code: "L10.NP.HIEN_TAI", name: "Thì hiện tại" }],
+    });
+  });
+
+  it("không có môn nào có danh mục thì không gửi khoá topics", () => {
+    expect(
+      JSON.parse(buildEnrichUserPrompt([question], { "Ngữ văn": [] })),
+    ).not.toHaveProperty("topics");
   });
 });
 
