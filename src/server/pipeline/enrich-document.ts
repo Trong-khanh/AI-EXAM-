@@ -14,6 +14,7 @@ import {
   parseEnrichResponse,
   serializeExplanation,
   type EnrichQuestion,
+  type EnrichTopic,
 } from "@/server/ai/enrich-prompt";
 import { PermanentJobError } from "@/server/jobs/errors";
 import { enqueueJob } from "@/server/jobs/queue";
@@ -47,6 +48,8 @@ const pendingSelect = {
   stem: true,
   options: true,
   reviewStatus: true,
+  subjectId: true,
+  topicId: true,
   subject: { select: { code: true, nameVi: true } },
   answerKeys: {
     where: { source: { in: ["official", "user"] } },
@@ -99,12 +102,14 @@ export async function enrichDocument(
     officialAnswer: trustedAnswer(q),
   }));
 
+  const catalog = await loadLeafTopics(batch);
+
   const ask = options.requestCompletion ?? requestCompletion;
   const completion = await ask({
     apiKey: options.apiKey,
     model: options.model,
     system: buildEnrichSystemPrompt(),
-    user: buildEnrichUserPrompt(questions),
+    user: buildEnrichUserPrompt(questions, catalog.forPrompt),
     thinking: true,
     timeoutMs: ENRICH_TIMEOUT_MS,
     maxTokens: ENRICH_MAX_TOKENS,
@@ -147,6 +152,18 @@ export async function enrichDocument(
           question.options as { label: string }[] | null,
         );
         await saveResult(tx, question, aiAnswer);
+        const topicId = catalog.idOf(question.subjectId, item.topic);
+        // Không ghi đè chủ đề đã có; câu bị đổi môn trong lúc chờ AI thì mã đã chọn theo môn cũ, bỏ qua.
+        if (
+          topicId !== null &&
+          now.topicId === null &&
+          now.subjectId === question.subjectId
+        ) {
+          await tx.question.update({
+            where: { id: question.id },
+            data: { topicId },
+          });
+        }
         await tx.aiExplanation.createMany({
           data: {
             questionId: question.id,
@@ -191,6 +208,40 @@ function answerText(
 function trustedAnswer(question: PendingQuestion): string | null {
   const key = pickAnswerKey(question.answerKeys);
   return key ? answerText(question.questionType, key) : null;
+}
+
+type TopicCatalog = {
+  forPrompt: Record<string, EnrichTopic[]>;
+  idOf: (subjectId: number, code: string | null) => number | null;
+};
+
+// Chỉ gửi chủ đề lá: thống kê cộng dồn lên phần và lớp theo cây, nên câu luôn gắn ở tầng chi tiết nhất.
+async function loadLeafTopics(batch: PendingQuestion[]): Promise<TopicCatalog> {
+  const subjectNames = new Map(
+    batch.map((q) => [q.subjectId, q.subject.nameVi]),
+  );
+  const rows = await prisma.topic.findMany({
+    where: {
+      subjectId: { in: [...subjectNames.keys()] },
+      children: { none: {} },
+    },
+    orderBy: { code: "asc" },
+    select: { id: true, subjectId: true, code: true, nameVi: true },
+  });
+  const forPrompt: Record<string, EnrichTopic[]> = {};
+  const ids = new Map<string, number>();
+  for (const [subjectId, name] of subjectNames) {
+    forPrompt[name] = rows
+      .filter((t) => t.subjectId === subjectId)
+      .map((t) => ({ code: t.code, name: t.nameVi }));
+  }
+  for (const t of rows) ids.set(`${t.subjectId}:${t.code}`, t.id);
+  return {
+    forPrompt,
+    // Mã phải thuộc đúng môn của câu: AI có thể trả mã của môn khác trong cùng lô.
+    idOf: (subjectId, code) =>
+      code === null ? null : (ids.get(`${subjectId}:${code}`) ?? null),
+  };
 }
 
 // Khoá các câu trong lô tới hết transaction (lệnh sửa câu phải chờ) rồi đọc lại trạng thái hiện tại.
