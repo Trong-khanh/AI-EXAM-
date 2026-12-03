@@ -1,9 +1,9 @@
 import { prisma } from "@/lib/db";
 
-// Loại job gọi DeepSeek. Đếm lượt gọi qua bảng jobs để khỏi thêm bảng mới: mỗi job enrich gọi AI đúng một lần,
-// mỗi job parse gọi một lần với đề thông thường (đề rất dài có thể nhiều hơn). Lượt thử lại sau lỗi tạm thời
-// không được đếm, nên đây là cận dưới của số lần gọi thật.
-export const AI_JOB_TYPES = ["parse", "enrich"] as const;
+// Loại job gọi DeepSeek. Đếm lượt gọi qua bảng jobs để khỏi thêm bảng mới: mỗi job enrich và report gọi AI đúng
+// một lần, mỗi job parse gọi một lần với đề thông thường (đề rất dài có thể nhiều hơn). Lượt thử lại sau lỗi tạm
+// thời không được đếm, nên đây là cận dưới của số lần gọi thật.
+export const AI_JOB_TYPES = ["parse", "enrich", "report"] as const;
 
 // Job được tính vào ngày nó được phép chạy: job hoãn từ hôm trước (run_after = 0 giờ hôm nay) tính cho hôm nay,
 // job vừa bị hoãn sang mai thì không còn chiếm lượt của hôm nay.

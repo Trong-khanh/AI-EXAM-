@@ -43,7 +43,7 @@ export type SubjectStats = {
   unclassified: Tally;
 };
 
-export type WeakTopic = {
+export type LeafStat = {
   subjectId: number;
   topicId: number;
   code: string;
@@ -52,6 +52,8 @@ export type WeakTopic = {
   tally: Tally;
   ratio: number;
 };
+
+export type WeakTopic = LeafStat;
 
 export const WEAK_MIN_QUESTIONS = 3;
 export const WEAK_MAX_RATIO = 0.6;
@@ -154,31 +156,36 @@ export function buildSubjectStats(
   return [...bySubject.values()].sort((a, b) => a.subjectId - b.subjectId);
 }
 
-// Chủ đề yếu: tầng cụ thể nhất có câu đã làm, đủ số câu để kết luận và tỉ lệ điểm dưới ngưỡng.
-export function findWeakTopics(subjects: SubjectStats[]): WeakTopic[] {
-  const weak: WeakTopic[] = [];
+// Tầng cụ thể nhất có câu đã làm của mọi môn, theo thứ tự trong cây.
+export function listLeaves(subjects: SubjectStats[]): LeafStat[] {
+  const leaves: LeafStat[] = [];
   const visit = (subjectId: number, node: StatNode, path: string[]) => {
     const here = [...path, node.nameVi];
     if (node.children.length > 0) {
       for (const child of node.children) visit(subjectId, child, here);
       return;
     }
-    const ratio = ratioOf(node.tally);
-    if (node.tally.total >= WEAK_MIN_QUESTIONS && ratio < WEAK_MAX_RATIO) {
-      weak.push({
-        subjectId,
-        topicId: node.topicId,
-        code: node.code,
-        path: here,
-        tally: node.tally,
-        ratio,
-      });
-    }
+    leaves.push({
+      subjectId,
+      topicId: node.topicId,
+      code: node.code,
+      path: here,
+      tally: node.tally,
+      ratio: ratioOf(node.tally),
+    });
   };
   for (const subject of subjects) {
     for (const root of subject.children) visit(subject.subjectId, root, []);
   }
-  return weak.sort(
-    (a, b) => a.ratio - b.ratio || b.tally.total - a.tally.total,
-  );
+  return leaves;
+}
+
+// Chủ đề yếu: đủ số câu để kết luận và tỉ lệ điểm dưới ngưỡng.
+export function findWeakTopics(subjects: SubjectStats[]): WeakTopic[] {
+  return listLeaves(subjects)
+    .filter(
+      (leaf) =>
+        leaf.tally.total >= WEAK_MIN_QUESTIONS && leaf.ratio < WEAK_MAX_RATIO,
+    )
+    .sort((a, b) => a.ratio - b.ratio || b.tally.total - a.tally.total);
 }

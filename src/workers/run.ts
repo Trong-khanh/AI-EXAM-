@@ -14,6 +14,7 @@ import {
   type ClaimedJob,
 } from "@/server/jobs/queue";
 import { aiCallsToday } from "@/server/ai/budget";
+import { REPORT_JOB_TYPE, generateReport } from "@/server/analysis/report";
 import {
   addDeferredNotice,
   enrichDocument,
@@ -24,15 +25,41 @@ import { parseDocument } from "@/server/pipeline/parse-document";
 const POLL_MS = 3000;
 const MAX_MESSAGE_CHARS = 500;
 
-const payloadSchema = z.object({ documentId: z.uuid() });
+const documentPayload = z.object({ documentId: z.uuid() });
+const reportPayload = z.object({ userId: z.uuid() });
+
+type Target =
+  { kind: "document"; documentId: string } | { kind: "report"; userId: string };
 
 let stopping = false;
 
+function parseTarget(job: ClaimedJob): Target | null {
+  if (job.type === REPORT_JOB_TYPE) {
+    const parsed = reportPayload.safeParse(job.payload);
+    return parsed.success
+      ? { kind: "report", userId: parsed.data.userId }
+      : null;
+  }
+  const parsed = documentPayload.safeParse(job.payload);
+  return parsed.success
+    ? { kind: "document", documentId: parsed.data.documentId }
+    : null;
+}
+
 async function handle(
   job: ClaimedJob,
-  documentId: string,
+  target: Target,
 ): Promise<"complete" | "deferred"> {
   const env = getEnv();
+  if (target.kind === "report") {
+    await generateReport(target.userId, {
+      apiKey: env.DEEPSEEK_API_KEY,
+      model: env.DEEPSEEK_MODEL,
+      dailyLimit: env.AI_DAILY_LIMIT,
+    });
+    return "complete";
+  }
+  const { documentId } = target;
   if (job.type === "extract") {
     await extractDocument(documentId);
     return "complete";
@@ -65,16 +92,15 @@ async function runOnce(): Promise<boolean> {
   const job = await claimNextJob();
   if (!job) return false;
 
-  const parsed = payloadSchema.safeParse(job.payload);
-  if (!parsed.success) {
+  const target = parseTarget(job);
+  if (!target) {
     await failJob(job, "Payload của job không hợp lệ.", { permanent: true });
     console.error(`[worker] job ${job.id} có payload sai, bỏ qua`);
     return true;
   }
-  const { documentId } = parsed.data;
 
   try {
-    if ((await handle(job, documentId)) === "deferred") {
+    if ((await handle(job, target)) === "deferred") {
       await deferJobUntilTomorrow(job.id);
       console.log(
         `[worker] ${job.type} hoãn tới ngày mai: hết lượt AI (job ${job.id})`,
@@ -90,11 +116,12 @@ async function runOnce(): Promise<boolean> {
     const permanent =
       err instanceof PermanentJobError || job.attempts >= MAX_ATTEMPTS;
     const outcome = await failJob(job, message, { permanent });
-    if (outcome === "failed") {
+    // Báo cáo lỗi chỉ cần lỗi trên job (trang phân tích đọc từ đó), không đụng tới đề.
+    if (outcome === "failed" && target.kind === "document") {
       // Giải đề lỗi không làm hỏng đề: câu đã tách vẫn làm được, chỉ thiếu đáp án/lời giải ở các câu chưa giải.
       // updateMany: tài liệu có thể đã bị xoá trong lúc job chạy.
       await prisma.document.updateMany({
-        where: { id: documentId },
+        where: { id: target.documentId },
         data:
           job.type === "enrich"
             ? { status: "ready", error: `Chưa giải được hết đề: ${message}` }
