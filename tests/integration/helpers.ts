@@ -55,8 +55,13 @@ async function cleanup(): Promise<void> {
   const docIds = docs.map((d) => d.id);
   await prisma.$executeRaw`
     DELETE FROM jobs
-    WHERE type = 'it-test' OR payload->>'documentId' = ANY(${docIds}::text[])
+    WHERE type = 'it-test'
+       OR payload->>'documentId' = ANY(${docIds}::text[])
+       OR payload->>'userId' = ANY(${createdUserIds}::text[])
   `;
+  await prisma.aiReport.deleteMany({
+    where: { userId: { in: createdUserIds } },
+  });
   // attempt_answers tham chiếu questions không cascade, nên xoá lượt làm bài trước.
   await prisma.attempt.deleteMany({
     where: { userId: { in: createdUserIds } },
