@@ -24,7 +24,8 @@ export function LogoutButton() {
       type="button"
       onClick={logout}
       disabled={busy}
-      className={`${button.ghost} px-3`}
+      // px của button.ghost đứng sau px thường trong CSS, nên chỉ ghi đè được bằng biến thể max-sm.
+      className={`${button.ghost} whitespace-nowrap max-sm:px-2`}
     >
       Đăng xuất
     </button>
