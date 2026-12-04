@@ -49,7 +49,7 @@ export async function failJob(
       data: { status: "failed", lockedAt: null, lastError: message },
     });
   } else {
-    // Tính run_after bằng đồng hồ của DB: truyền Date từ JS qua Prisma bị hiểu theo múi giờ của phiên, lệch nhiều giờ.
+    // Tính run_after bằng đồng hồ của DB, cùng đồng hồ với claimNextJob, để đồng hồ máy worker lệch không ảnh hưởng.
     const delaySeconds = Math.round(retryDelayMs(job.attempts) / 1000);
     await prisma.$executeRaw`
       UPDATE jobs

@@ -8,8 +8,7 @@ import {
   failJob,
 } from "@/server/jobs/queue";
 
-// Thời gian tính bằng SQL (now() ± interval) để cùng đồng hồ với claimNextJob;
-// truyền Date từ JS qua Prisma bị lệch múi giờ.
+// Thời gian tính bằng SQL (now() ± interval) để cùng đồng hồ với claimNextJob.
 async function insertJob(data: {
   status?: "queued" | "running";
   runAfterOffsetSec?: number;

@@ -111,7 +111,6 @@ describe("requestReport", () => {
   it("job báo cáo được tính vào lượt AI trong ngày", async () => {
     const user = await createTestUser();
     const before = await aiCallsToday();
-    // Chèn bằng SQL để created_at lấy giờ của DB (Prisma ghi giờ lệch khi DB không ở múi UTC).
     await prisma.$executeRaw`
       INSERT INTO jobs (type, payload)
       VALUES (${REPORT_JOB_TYPE}, ${JSON.stringify({ userId: user })}::jsonb)
@@ -252,7 +251,6 @@ describe("generateReport", () => {
   it("khi chạy, job hiện tại đã nằm trong số đếm nên chỉ dừng khi vượt hẳn hạn mức", async () => {
     const user = await createTestUser();
     await seedAnswers(user, [true]);
-    // Chèn bằng SQL để created_at lấy giờ của DB (Prisma ghi giờ lệch khi DB không ở múi UTC).
     await prisma.$executeRaw`
       INSERT INTO jobs (type, payload)
       VALUES (${REPORT_JOB_TYPE}, ${JSON.stringify({ userId: user })}::jsonb)
@@ -296,7 +294,7 @@ describe("generateReport", () => {
     ).rejects.toBeInstanceOf(PermanentJobError);
 
     await seedAnswers(user, [true]);
-    // Hạn mức âm thì số lượt đã dùng (≥ 0) luôn vượt; không dựa vào job vừa xếp vì ngày của job phụ thuộc múi giờ DB.
+    // Hạn mức âm thì số lượt đã dùng (≥ 0) luôn vượt, không phụ thuộc job vừa xếp có rơi vào hôm nay hay không.
     await expect(
       generateReport(user, { ...options, dailyLimit: -1 }),
     ).rejects.toThrow("hết lượt");

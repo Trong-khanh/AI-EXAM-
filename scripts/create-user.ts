@@ -18,7 +18,8 @@ async function main() {
   }
 
   const prisma = new PrismaClient({
-    adapter: new PrismaPg({ connectionString }),
+    // Phiên phải ở UTC, lý do ở src/lib/db.ts.
+    adapter: new PrismaPg({ connectionString, options: "-c timezone=UTC" }),
   });
   try {
     const passwordHash = await hashPassword(password);
