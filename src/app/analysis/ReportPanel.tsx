@@ -27,9 +27,9 @@ type Fetched =
 // Không có phản hồi (mất mạng, quá giờ) hoặc lỗi máy chủ thì hỏi lại có thể được; lỗi khác như hết phiên thì không.
 const isTransient = (status: number | null) => status === null || status >= 500;
 
-type Stalled = { message: string; needsLogin: boolean };
+type Problem = { message: string; needsLogin: boolean };
 
-const stalledFrom = (failure: Failure): Stalled => ({
+const problemFrom = (failure: Failure): Problem => ({
   message: failure.error,
   needsLogin: failure.status === 401,
 });
@@ -66,9 +66,9 @@ export function ReportPanel({
   const [state, setState] = useState(initial);
   const [submitting, setSubmitting] = useState(false);
   const [checking, setChecking] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<Problem | null>(null);
   // Lý do đã ngừng tự cập nhật khi báo cáo vẫn đang tạo (quá giờ chờ hoặc lỗi khi hỏi server).
-  const [stalled, setStalled] = useState<Stalled | null>(null);
+  const [stalled, setStalled] = useState<Problem | null>(null);
   // Tăng để bắt đầu lại lượt chờ 3 phút.
   const [round, setRound] = useState(0);
 
@@ -88,7 +88,7 @@ export function ReportPanel({
       } else {
         failures += 1;
         if (!isTransient(result.status) || failures >= MAX_TRANSIENT_FAILURES) {
-          setStalled(stalledFrom(result));
+          setStalled(problemFrom(result));
           return;
         }
       }
@@ -110,7 +110,7 @@ export function ReportPanel({
     const result = await fetchState();
     setChecking(false);
     if (!result.ok) {
-      setStalled(stalledFrom(result));
+      setStalled(problemFrom(result));
       return;
     }
     setStalled(null);
@@ -134,9 +134,17 @@ export function ReportPanel({
         setRound((r) => r + 1);
         return;
       }
-      setNotice(readField(data, "error") ?? "Không tạo được báo cáo.");
+      setNotice(
+        problemFrom({
+          error: readField(data, "error") ?? "Không tạo được báo cáo.",
+          status: res.status,
+        }),
+      );
     } catch {
-      setNotice("Mất kết nối tới máy chủ. Thử lại.");
+      setNotice({
+        message: "Mất kết nối tới máy chủ. Thử lại.",
+        needsLogin: false,
+      });
     } finally {
       setSubmitting(false);
     }
@@ -170,9 +178,19 @@ export function ReportPanel({
           </p>
         )}
         {notice && (
-          <p role="alert" className={alert.danger}>
-            {notice}
-          </p>
+          <div
+            role="alert"
+            className={`${alert.danger} flex flex-wrap items-center justify-between gap-2`}
+          >
+            <span className="min-w-0 flex-1 basis-56 break-words">
+              {notice.message}
+            </span>
+            {notice.needsLogin && (
+              <Link href="/login" className={button.secondary}>
+                Đăng nhập lại
+              </Link>
+            )}
+          </div>
         )}
         {state.pending &&
           (stalled ? (
