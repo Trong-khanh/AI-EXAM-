@@ -24,7 +24,6 @@ export const REPORT_DAYS = 30;
 // Tắt suy luận nên câu trả lời ngắn; giới hạn để một lần lỗi không tốn nhiều token.
 const REPORT_MAX_TOKENS = 4096;
 const REPORT_TIMEOUT_MS = 90_000;
-const CUTOFF_MARGIN_MS = 60_000;
 
 export const LIMIT_MESSAGE =
   "Đã dùng hết lượt AI hôm nay, hãy thử lại sau 0 giờ.";
@@ -71,11 +70,11 @@ export async function requestReport(
     const latest = await tx.aiReport.findFirst({
       where: { userId },
       orderBy: { createdAt: "desc" },
-      select: { createdAt: true },
+      select: { createdAt: true, recommendationsMd: true },
     });
     if (latest) {
       const newer = await tx.attempt.count({
-        where: { userId, submittedAt: { gt: latest.createdAt } },
+        where: { userId, submittedAt: { gt: reportedThrough(latest) } },
       });
       if (newer === 0) throw new ReportRequestError("no_new_data");
     }
@@ -111,7 +110,24 @@ const storedBodySchema = z.object({
   v: z.literal(1),
   summary: z.string(),
   plan: z.array(z.string()),
+  // Giờ nộp của bài mới nhất đã nằm trong số liệu của báo cáo.
+  through: z.iso.datetime().optional(),
 });
+
+// Bài nộp sau mốc này mới làm báo cáo khác đi. Báo cáo tạo trước khi có `through` thì dùng giờ tạo.
+function reportedThrough(row: {
+  createdAt: Date;
+  recommendationsMd: string;
+}): Date {
+  let body: unknown;
+  try {
+    body = JSON.parse(row.recommendationsMd);
+  } catch {
+    return row.createdAt;
+  }
+  const through = storedBodySchema.safeParse(body).data?.through;
+  return through ? new Date(through) : row.createdAt;
+}
 
 // Ngày theo giờ Việt Nam (UTC+7, không có giờ mùa hè), lưu vào cột date.
 function vnDate(at: Date, daysAgo: number): Date {
@@ -134,12 +150,19 @@ export async function generateReport(
     throw new PermanentJobError(LIMIT_MESSAGE);
   }
 
-  // Mốc trước khi đọc số liệu: bài nộp sau mốc này được coi là mới và được tạo báo cáo mới. submitted_at do máy
-  // chạy web ghi, mốc này do worker ghi; lùi một khoảng để đồng hồ lệch nhau hay bài đang nộp dở chỉ làm tốn thêm
-  // một lượt, không chặn nhầm người dùng.
-  const cutoff = new Date(Date.now() - CUTOFF_MARGIN_MS);
+  // Mốc "đã có trong báo cáo" là giờ nộp của bài mới nhất, đọc trước số liệu: bài nộp xen giữa hai lần đọc vừa nằm
+  // trong số liệu vừa sau mốc, chỉ tốn thêm một lượt chứ không chặn nhầm. Mốc so giờ nộp với giờ nộp (cùng do máy
+  // chạy web ghi), nên đồng hồ worker lệch không làm bài nộp ngay trước lúc tạo bị coi là mới.
+  // Chấp nhận một ca hiếm: giờ nộp gán ở đầu transaction nộp bài, nên hai lượt nộp chồng nhau đúng lúc đọc có thể
+  // làm bài commit sau bị coi là đã có trong báo cáo, tới khi nộp bài kế tiếp.
+  const now = new Date();
+  const latestSubmission = await prisma.attempt.aggregate({
+    where: { userId, submittedAt: { not: null } },
+    _max: { submittedAt: true },
+  });
+  const through = latestSubmission._max.submittedAt;
   const stats = await getTopicStats(userId, { days: REPORT_DAYS });
-  if (stats.subjects.length === 0) {
+  if (!through || stats.subjects.length === 0) {
     throw new PermanentJobError(REFUSAL_MESSAGES.no_data);
   }
   const leaves = listLeaves(stats.subjects);
@@ -187,17 +210,17 @@ export async function generateReport(
   await prisma.aiReport.create({
     data: {
       userId,
-      periodStart: vnDate(cutoff, REPORT_DAYS - 1),
-      periodEnd: vnDate(cutoff, 0),
+      periodStart: vnDate(now, REPORT_DAYS - 1),
+      periodEnd: vnDate(now, 0),
       weakTopics,
       recommendationsMd: JSON.stringify({
         v: 1,
         summary: parsed.summary,
         plan: parsed.plan,
+        through: through.toISOString(),
       }),
       model: options.model,
       promptVersion: REPORT_PROMPT_VERSION,
-      createdAt: cutoff,
     },
   });
 }

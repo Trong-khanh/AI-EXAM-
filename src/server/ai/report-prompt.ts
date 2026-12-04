@@ -7,7 +7,7 @@ import {
 } from "@/server/analysis/tally";
 
 // Đổi phiên bản khi sửa prompt hoặc cấu trúc báo cáo; báo cáo cũ giữ phiên bản lúc tạo.
-export const REPORT_PROMPT_VERSION = "report-v1";
+export const REPORT_PROMPT_VERSION = "report-v2";
 
 const MAX_WEAK_TOPICS = 8;
 const MAX_PLAN_ITEMS = 8;
@@ -71,7 +71,8 @@ export function buildReportSystemPrompt(): string {
     "Chỉ trả về một đối tượng JSON đúng dạng:",
     '{"summary":string,"weakTopics":[{"id":number,"advice":string}],"plan":[string]}',
     "Ý nghĩa số liệu:",
-    "- days: số ngày được tính. Mỗi môn có tổng số câu đã làm (total), số câu đúng (correct), percent là tỉ lệ điểm (%), unclassified là số câu chưa được xếp chủ đề.",
+    "- days: số ngày được tính. Mỗi môn có tổng số câu đã làm (total), số câu đúng (correct), percent là tỉ lệ điểm (%), unclassified là số câu hệ thống chưa xếp được chủ đề.",
+    "- Chủ đề do hệ thống tự gắn cho từng câu; học sinh không tự chọn hay sửa chủ đề.",
     "- topics: từng chủ đề đã làm, path là Lớp › Phần › Chủ đề. weak = true là chủ đề yếu (dưới 60% điểm và có ít nhất 3 câu).",
     "- Câu đúng/sai nhiều ý chỉ được tính điểm khi đúng hết, nên percent có thể thấp hơn điểm thi thật.",
     "Quy tắc:",
@@ -79,6 +80,7 @@ export function buildReportSystemPrompt(): string {
     `- weakTopics: tối đa ${MAX_WEAK_TOPICS} chủ đề nên ưu tiên ôn, xếp từ quan trọng nhất. Ưu tiên chủ đề weak = true; có thể thêm chủ đề percent thấp nhưng ít câu và nói rõ là còn ít dữ liệu. id chép nguyên từ topics. Không có chủ đề nào đáng lo thì để mảng rỗng.`,
     "- advice: 2-3 câu cụ thể: kiến thức cần nắm lại, dạng bài nên luyện, lỗi hay gặp.",
     `- plan: 3-${MAX_PLAN_ITEMS} việc nên làm trong 1-2 tuần tới, mỗi việc một câu ngắn.`,
+    "- Chỉ khuyên về việc học (ôn kiến thức, luyện dạng bài, làm đề), không hướng dẫn thao tác hay tính năng của ứng dụng.",
     "- Tổng số câu đã làm dưới 20 thì nói rõ trong summary là dữ liệu còn ít, kết luận chưa chắc chắn.",
     "- Viết tiếng Việt, văn bản thuần, không dùng markdown (không *, #, gạch đầu dòng).",
     '- Trong nội dung chuỗi tuyệt đối không dùng dấu ngoặc kép (" “ ”). Khi trích tên chủ đề, dùng ngoặc đơn ‘ ’.',

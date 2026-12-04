@@ -132,6 +132,7 @@ describe("requestReport", () => {
   it("chưa có bài nộp mới kể từ báo cáo trước thì từ chối", async () => {
     const user = await createTestUser();
     await seedAnswers(user, [true], new Date(Date.now() - 2 * DAY_MS));
+    // Báo cáo tạo trước khi có mốc `through`: so với giờ tạo.
     await prisma.aiReport.create({
       data: {
         userId: user,
@@ -210,11 +211,8 @@ describe("generateReport", () => {
       ],
     });
     expect(state.report!.weakTopics[0].ratio).toBeCloseTo(1 / 3);
-    // Mốc tạo báo cáo: lúc đọc số liệu, lùi một phút.
-    expect(state.report!.createdAt.getTime()).toBeGreaterThanOrEqual(
-      before - 60_000,
-    );
-    expect(state.report!.createdAt.getTime()).toBeLessThan(before);
+    expect(state.report!.createdAt.getTime()).toBeGreaterThanOrEqual(before);
+    expect(state.report!.createdAt.getTime()).toBeLessThanOrEqual(Date.now());
     const days =
       (state.report!.periodEnd.getTime() -
         state.report!.periodStart.getTime()) /
@@ -234,6 +232,21 @@ describe("generateReport", () => {
     await seedAnswers(user, [false], new Date(Date.now() - 30_000));
     await requestReport(user, { dailyLimit: NO_LIMIT });
     expect(await reportJobs(user)).toHaveLength(1);
+  });
+
+  it("bài nộp ngay trước khi tạo báo cáo đã nằm trong báo cáo, bấm lại thì từ chối", async () => {
+    const user = await createTestUser();
+    await seedAnswers(user, [true], new Date(Date.now() - 10_000));
+    await generateReport(user, {
+      apiKey: "khoa-test",
+      model: "m",
+      dailyLimit: NO_LIMIT,
+      requestCompletion: fakeAi(() => ({ summary: "Ổn." })),
+    });
+    await expectRefusal(
+      requestReport(user, { dailyLimit: NO_LIMIT }),
+      "no_new_data",
+    );
   });
 
   it("khi chạy, job hiện tại đã nằm trong số đếm nên chỉ dừng khi vượt hẳn hạn mức", async () => {
