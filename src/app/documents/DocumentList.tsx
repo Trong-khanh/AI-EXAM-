@@ -51,7 +51,9 @@ export async function DocumentList() {
                   <p className="mt-0.5 text-xs text-muted">
                     {KIND_LABEL[doc.kind] ?? doc.kind} ·{" "}
                     {formatSize(doc.sizeBytes)} ·{" "}
-                    {doc.createdAt.toLocaleDateString("vi-VN")}
+                    {doc.createdAt.toLocaleDateString("vi-VN", {
+                      timeZone: "Asia/Ho_Chi_Minh",
+                    })}
                   </p>
                   <span className={`${badge[status.tone]} mt-2`}>
                     {status.label}

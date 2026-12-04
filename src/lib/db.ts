@@ -6,7 +6,12 @@ import { getEnv } from "@/lib/env";
 const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
 
 function createClient(): PrismaClient {
-  const adapter = new PrismaPg({ connectionString: getEnv().DATABASE_URL });
+  const adapter = new PrismaPg({
+    connectionString: getEnv().DATABASE_URL,
+    // adapter-pg gửi Date là giờ UTC không kèm múi và bỏ phần múi khi đọc timestamptz, nên phiên phải ở UTC; DB ở múi
+    // khác sẽ lưu và đọc lệch nhiều giờ. Tham số `options` trong DATABASE_URL sẽ ghi đè giá trị này.
+    options: "-c timezone=UTC",
+  });
   return new PrismaClient({ adapter });
 }
 

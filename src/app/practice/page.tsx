@@ -103,6 +103,7 @@ async function PracticeContent() {
                       {a.startedAt.toLocaleString("vi-VN", {
                         dateStyle: "short",
                         timeStyle: "short",
+                        timeZone: "Asia/Ho_Chi_Minh",
                       })}
                     </p>
                   </div>
