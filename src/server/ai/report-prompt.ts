@@ -92,11 +92,13 @@ export function buildReportUserPrompt(input: ReportInput): string {
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 
-const summarySchema = text(1500);
-const planItemSchema = text(400);
+// Giới hạn rộng so với độ dài prompt yêu cầu: nhận xét quá dài bị từ chối thì job thử lại, mỗi lần là một lượt gọi
+// có trả phí mà kết quả thường dài y như cũ. Độ dài tổng đã bị chặn bởi max_tokens.
+const summarySchema = text(4000);
+const planItemSchema = text(600);
 const weakItemSchema = z.object({
   id: z.number().int().positive(),
-  advice: text(800),
+  advice: text(1500),
 });
 
 export type ReportAdvice = { topicId: number; advice: string };

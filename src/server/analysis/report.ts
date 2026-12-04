@@ -24,6 +24,7 @@ export const REPORT_DAYS = 30;
 // Tắt suy luận nên câu trả lời ngắn; giới hạn để một lần lỗi không tốn nhiều token.
 const REPORT_MAX_TOKENS = 4096;
 const REPORT_TIMEOUT_MS = 90_000;
+const CUTOFF_MARGIN_MS = 60_000;
 
 export const LIMIT_MESSAGE =
   "Đã dùng hết lượt AI hôm nay, hãy thử lại sau 0 giờ.";
@@ -113,8 +114,8 @@ const storedBodySchema = z.object({
 });
 
 // Ngày theo giờ Việt Nam (UTC+7, không có giờ mùa hè), lưu vào cột date.
-function vnDate(daysAgo: number): Date {
-  const vn = new Date(Date.now() + 7 * 60 * 60 * 1000);
+function vnDate(at: Date, daysAgo: number): Date {
+  const vn = new Date(at.getTime() + 7 * 60 * 60 * 1000);
   return new Date(
     Date.UTC(vn.getUTCFullYear(), vn.getUTCMonth(), vn.getUTCDate() - daysAgo),
   );
@@ -133,8 +134,10 @@ export async function generateReport(
     throw new PermanentJobError(LIMIT_MESSAGE);
   }
 
-  // Mốc trước khi đọc số liệu: bài nộp sau mốc này chưa có trong báo cáo, nên vẫn được tạo báo cáo mới.
-  const cutoff = new Date();
+  // Mốc trước khi đọc số liệu: bài nộp sau mốc này được coi là mới và được tạo báo cáo mới. submitted_at do máy
+  // chạy web ghi, mốc này do worker ghi; lùi một khoảng để đồng hồ lệch nhau hay bài đang nộp dở chỉ làm tốn thêm
+  // một lượt, không chặn nhầm người dùng.
+  const cutoff = new Date(Date.now() - CUTOFF_MARGIN_MS);
   const stats = await getTopicStats(userId, { days: REPORT_DAYS });
   if (stats.subjects.length === 0) {
     throw new PermanentJobError(REFUSAL_MESSAGES.no_data);
@@ -184,8 +187,8 @@ export async function generateReport(
   await prisma.aiReport.create({
     data: {
       userId,
-      periodStart: vnDate(REPORT_DAYS - 1),
-      periodEnd: vnDate(0),
+      periodStart: vnDate(cutoff, REPORT_DAYS - 1),
+      periodEnd: vnDate(cutoff, 0),
       weakTopics,
       recommendationsMd: JSON.stringify({
         v: 1,

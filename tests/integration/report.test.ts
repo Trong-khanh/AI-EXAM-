@@ -119,11 +119,14 @@ describe("requestReport", () => {
     expect(await aiCallsToday()).toBe(before + 1);
   });
 
-  it("hết lượt AI thì từ chối ngay, không xếp job", async () => {
+  it("đã dùng đủ lượt thì từ chối ngay, còn một lượt thì xếp job", async () => {
     const user = await createTestUser();
     await seedAnswers(user, [true]);
-    await expectRefusal(requestReport(user, { dailyLimit: 0 }), "limit");
+    const used = await aiCallsToday();
+    await expectRefusal(requestReport(user, { dailyLimit: used }), "limit");
     expect(await reportJobs(user)).toEqual([]);
+    await requestReport(user, { dailyLimit: used + 1 });
+    expect(await reportJobs(user)).toHaveLength(1);
   });
 
   it("chưa có bài nộp mới kể từ báo cáo trước thì từ chối", async () => {
@@ -207,14 +210,49 @@ describe("generateReport", () => {
       ],
     });
     expect(state.report!.weakTopics[0].ratio).toBeCloseTo(1 / 3);
-    // Mốc tạo báo cáo là lúc đọc số liệu, trước khi gọi AI.
-    expect(state.report!.createdAt.getTime()).toBeGreaterThanOrEqual(before);
-    expect(state.report!.createdAt.getTime()).toBeLessThanOrEqual(Date.now());
+    // Mốc tạo báo cáo: lúc đọc số liệu, lùi một phút.
+    expect(state.report!.createdAt.getTime()).toBeGreaterThanOrEqual(
+      before - 60_000,
+    );
+    expect(state.report!.createdAt.getTime()).toBeLessThan(before);
     const days =
       (state.report!.periodEnd.getTime() -
         state.report!.periodStart.getTime()) /
       DAY_MS;
     expect(days).toBe(29);
+  });
+
+  it("bài nộp sát lúc tạo báo cáo (đồng hồ web chậm hơn worker) vẫn được tạo báo cáo mới", async () => {
+    const user = await createTestUser();
+    await seedAnswers(user, [true]);
+    await generateReport(user, {
+      apiKey: "khoa-test",
+      model: "m",
+      dailyLimit: NO_LIMIT,
+      requestCompletion: fakeAi(() => ({ summary: "Ổn." })),
+    });
+    await seedAnswers(user, [false], new Date(Date.now() - 30_000));
+    await requestReport(user, { dailyLimit: NO_LIMIT });
+    expect(await reportJobs(user)).toHaveLength(1);
+  });
+
+  it("khi chạy, job hiện tại đã nằm trong số đếm nên chỉ dừng khi vượt hẳn hạn mức", async () => {
+    const user = await createTestUser();
+    await seedAnswers(user, [true]);
+    // Chèn bằng SQL để created_at lấy giờ của DB (Prisma ghi giờ lệch khi DB không ở múi UTC).
+    await prisma.$executeRaw`
+      INSERT INTO jobs (type, payload)
+      VALUES (${REPORT_JOB_TYPE}, ${JSON.stringify({ userId: user })}::jsonb)
+    `;
+    const used = await aiCallsToday();
+    const ask = fakeAi(() => ({ summary: "Ổn." }));
+    const options = { apiKey: "khoa-test", model: "m", requestCompletion: ask };
+
+    await generateReport(user, { ...options, dailyLimit: used });
+    expect(ask).toHaveBeenCalledTimes(1);
+    await expect(
+      generateReport(user, { ...options, dailyLimit: used - 1 }),
+    ).rejects.toThrow("hết lượt");
   });
 
   it("AI trả rác thì báo lỗi và không lưu gì", async () => {

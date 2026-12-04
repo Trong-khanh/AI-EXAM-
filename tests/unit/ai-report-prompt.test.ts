@@ -185,7 +185,7 @@ describe("parseReportResponse", () => {
     ).toThrow("nhận xét");
     expect(() => parseReportResponse(null, known)).toThrow("nhận xét");
     expect(() =>
-      parseReportResponse({ summary: "x".repeat(1501) }, known),
+      parseReportResponse({ summary: "x".repeat(4001) }, known),
     ).toThrow("nhận xét");
   });
 
