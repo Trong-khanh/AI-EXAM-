@@ -1,9 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSessionUserId } from "@/server/auth/current-user";
-import { createLocalStorage } from "@/server/storage/local-storage";
+import { getStorage } from "@/server/storage/get-storage";
 import { UploadError, saveDocument } from "@/server/documents/save-document";
-import { getEnv } from "@/lib/env";
 import { MAX_UPLOAD_BYTES } from "@/server/documents/file-types";
 
 const kindSchema = z.enum(["exam", "answer_key", "other"]).default("exam");
@@ -45,7 +44,7 @@ export async function POST(req: Request) {
     const data = Buffer.from(await file.arrayBuffer());
     const doc = await saveDocument(
       { userId, filename: file.name, data, kind: kind.data },
-      { storage: createLocalStorage(getEnv().STORAGE_DIR) },
+      { storage: getStorage() },
     );
     return NextResponse.json(
       { id: doc.id, status: doc.status },

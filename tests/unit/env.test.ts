@@ -31,3 +31,32 @@ describe("parseEnv", () => {
     );
   });
 });
+
+describe("parseEnv: biến R2", () => {
+  const r2 = {
+    R2_ACCOUNT_ID: "0123456789abcdef0123456789abcdef",
+    R2_ACCESS_KEY_ID: "key-id",
+    R2_SECRET_ACCESS_KEY: "secret",
+    R2_BUCKET: "thpt-files",
+  };
+
+  it("nhận khi có đủ 4 biến hoặc không có biến nào", () => {
+    expect(parseEnv({ ...base, ...r2 }).R2_BUCKET).toBe("thpt-files");
+    expect(parseEnv(base).R2_BUCKET).toBeUndefined();
+  });
+
+  it("thiếu một biến thì từ chối và nêu tên biến thiếu", () => {
+    const partial: Record<string, string> = { ...base, ...r2 };
+    delete partial.R2_SECRET_ACCESS_KEY;
+    expect(() => parseEnv(partial)).toThrow("R2_SECRET_ACCESS_KEY");
+  });
+
+  it("từ chối account ID và tên bucket sai định dạng", () => {
+    expect(() =>
+      parseEnv({ ...base, ...r2, R2_ACCOUNT_ID: "evil.example.com/x" }),
+    ).toThrow("R2_ACCOUNT_ID");
+    expect(() =>
+      parseEnv({ ...base, ...r2, R2_BUCKET: "Bucket/../x" }),
+    ).toThrow("R2_BUCKET");
+  });
+});

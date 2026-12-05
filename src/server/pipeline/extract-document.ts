@@ -1,5 +1,4 @@
 import { prisma } from "@/lib/db";
-import { getEnv } from "@/lib/env";
 import { readDocxBlocks } from "@/server/extraction/docx";
 import { ocrImage } from "@/server/extraction/ocr";
 import {
@@ -9,10 +8,11 @@ import {
 } from "@/server/extraction/pdf";
 import { enqueueJob } from "@/server/jobs/queue";
 import { PermanentJobError } from "@/server/jobs/errors";
+import { getStorage } from "@/server/storage/get-storage";
 import {
-  createLocalStorage,
+  StorageError,
   type ObjectReader,
-} from "@/server/storage/local-storage";
+} from "@/server/storage/object-storage";
 
 type PageRow = {
   pageNo: number;
@@ -24,7 +24,7 @@ type PageRow = {
 // Trích text từng trang rồi ghi document_pages, sau đó chuyển sang bước tách câu hỏi.
 export async function extractDocument(
   documentId: string,
-  storage: ObjectReader = createLocalStorage(getEnv().STORAGE_DIR),
+  storage: ObjectReader = getStorage(),
 ): Promise<void> {
   const doc = await prisma.document.findUniqueOrThrow({
     where: { id: documentId },
@@ -35,7 +35,14 @@ export async function extractDocument(
     data: { status: "extracting", error: null },
   });
 
-  const data = await storage.get(doc.storageKey);
+  const data = await storage.get(doc.storageKey).catch((err: unknown) => {
+    if (err instanceof StorageError && err.permanent) {
+      throw new PermanentJobError(
+        `Không đọc được file đề đã lưu: ${err.message}`,
+      );
+    }
+    throw err;
+  });
   const pages = await extractPages(data, doc.mimeType);
   if (pages.every((p) => p.rawText.length === 0)) {
     throw new PermanentJobError("Không đọc được chữ nào từ tài liệu này.");
