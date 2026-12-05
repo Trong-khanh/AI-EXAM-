@@ -1,27 +1,18 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-
-export interface ObjectStorage {
-  put(key: string, data: Buffer): Promise<void>;
-}
-
-export interface ObjectReader {
-  get(key: string): Promise<Buffer>;
-}
-
-// Khóa do server tạo (`userId/sha256.ext`), không nhận từ client. Kiểm tra lại để
-// chặn path traversal nếu có ai gọi hàm này với khóa lạ.
-const KEY_PATTERN = /^[0-9a-f-]{36}\/[0-9a-f]{64}\.(pdf|docx|jpg|png)$/;
+import {
+  assertStorageKey,
+  type ObjectReader,
+  type ObjectStorage,
+} from "./object-storage";
 
 export function createLocalStorage(
   rootDir: string,
 ): ObjectStorage & ObjectReader {
   const root = path.resolve(rootDir);
   const resolveKey = (key: string) => {
-    if (!KEY_PATTERN.test(key)) {
-      throw new Error(`Khóa lưu trữ không hợp lệ: ${key}`);
-    }
+    assertStorageKey(key);
     return path.join(root, key);
   };
   return {

@@ -384,7 +384,7 @@ Mỗi phase kết thúc bằng gate: **đạt acceptance criteria + `verifier` x
 - Bảo mật: rà soát input, rate limit đăng nhập, không lộ API key ở client bundle (kiểm tra bằng build output), security headers.
 - Sao lưu DB định kỳ; `.env` không vào git.
 - E2E Playwright cho luồng chính; tài liệu vận hành trong README.
-- Deploy (Vercel hoặc VPS + Docker) với DB managed; worker chạy như process riêng.
+- Deploy (chốt 2026-12-05): Render Web Service free (vùng Singapore), Neon Postgres free, Cloudflare R2 cho file đề. Gói free của Render không có Background Worker, nên worker chạy chung service với web qua `scripts/start-render.mjs`; web ngủ thì worker cũng dừng, job còn dở chạy tiếp khi web thức. Cách deploy: `README.md`.
 - **Acceptance:** e2e luồng chính xanh; không secret trong bundle; có kế hoạch backup đã thử restore.
 
 ---

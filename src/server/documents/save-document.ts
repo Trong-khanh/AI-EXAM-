@@ -5,7 +5,7 @@ import {
   detectFileType,
   UnsupportedFileError,
 } from "./file-types";
-import type { ObjectStorage } from "../storage/local-storage";
+import type { ObjectStorage } from "../storage/object-storage";
 
 export type DocumentKindInput = "exam" | "answer_key" | "other";
 

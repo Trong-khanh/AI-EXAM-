@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/db";
 import { extractDocument } from "@/server/pipeline/extract-document";
 import { parseDocument } from "@/server/pipeline/parse-document";
+import { PermanentJobError } from "@/server/jobs/errors";
+import { StorageError } from "@/server/storage/object-storage";
 import { buildPdf } from "../support/build-pdf";
 import {
   createTestDocument,
@@ -38,6 +40,23 @@ describe("extractDocument trên DB thật", () => {
       where: { id: docId },
     });
     expect(doc.status).toBe("parsing");
+  });
+
+  it("file đề không đọc được vì lỗi vĩnh viễn thì job dừng hẳn; lỗi tạm thì để thử lại", async () => {
+    const userId = await createTestUser();
+    const docId = await createTestDocument(userId);
+    const failing = (permanent: boolean) => ({
+      get: vi.fn(async (): Promise<Buffer> => {
+        throw new StorageError("R2 GET lỗi", permanent);
+      }),
+    });
+
+    await expect(extractDocument(docId, failing(true))).rejects.toBeInstanceOf(
+      PermanentJobError,
+    );
+    await expect(
+      extractDocument(docId, failing(false)),
+    ).rejects.not.toBeInstanceOf(PermanentJobError);
   });
 });
 
